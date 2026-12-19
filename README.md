@@ -33,3 +33,9 @@ GitHub Actions 会自动构建 Debug 与 Release 签名 APK（见 `.github/workf
 - 旧平台（platform=1）设备通过旧版 AES 协议获取设备、状态与云回看列表；
   实时取流仍优先走 `getDeviceMediaUrl`。
 - 本项目为第三方重写版本，与天翼看家官方无隶属关系，仅用于学习交流。
+
+## R8 精简
+
+Release 构建已开启 R8 代码压缩（`isMinifyEnabled = true`）与资源精简（`isShrinkResources = true`），
+混淆规则见 `app/proguard-rules.pro`，其中包含 kotlinx.serialization 的保留规则；
+Debug 构建不开启，便于调试。若日志中出现找不到 serializer 或播放器相关类被裁剪，请在规则文件里补充 keep 后重新构建。

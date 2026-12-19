@@ -1,5 +1,31 @@
--keep class com.cn21.kanjia.data.** { *; }
--keepattributes *Annotation*
+# ---- R8 配置（release）----
+# kotlinx.serialization：保留 @Serializable 类的序列化器和 Companion，避免运行时找不到 serializer。
+-keepattributes *Annotation*,InnerClasses,Signature,Exceptions,EnclosingMethod
+-keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,AnnotationDefault
+
+-if @kotlinx.serialization.Serializable class **
+-keepclassmembers class <1> {
+    static <1>$Companion Companion;
+}
+
+-if @kotlinx.serialization.Serializable class ** {
+    static **$* *;
+}
+-keepclassmembers class <2>$<3> {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+-if @kotlinx.serialization.Serializable class ** {
+    public static ** INSTANCE;
+}
+-keepclassmembers class <1> {
+    public static <1> INSTANCE;
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+-dontnote kotlinx.serialization.AnnotationsKt
+
+# OkHttp / Conscrypt 等可选依赖
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn org.conscrypt.**
