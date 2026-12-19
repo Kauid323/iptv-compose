@@ -53,4 +53,4 @@ VLC 播放器与原有 Media3/ExoPlayer 并存，只有需要时才初始化 VLC
 - 原生库采用压缩打包（`useLegacyPackaging = true`），安装时解压；
 - Release 继续开启 R8 与资源精简。
 
-当前 Release APK 约 22 MB（完整包含 Media3 + VLC），Debug 约 44 MB。
+当前 Release APK 约 22.6 MB（完整包含 Media3 + VLC），Debug 约 45.1 MB。
