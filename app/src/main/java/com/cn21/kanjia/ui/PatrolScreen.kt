@@ -68,7 +68,7 @@ fun PatrolScreen(vm: AppViewModel) {
     LaunchedEffect(vm.devices) {
         val valid = vm.devices.map { it.code }.toSet()
         val filtered = vm.patrolDevices.filter { it in valid }
-        if (filtered.size != vm.patrolDevices.size) vm.setPatrolDevices(filtered)
+        if (filtered.size != vm.patrolDevices.size) vm.updatePatrolDevices(filtered)
     }
 
     Column(
@@ -97,7 +97,7 @@ fun PatrolScreen(vm: AppViewModel) {
                 INTERVAL_OPTIONS.forEach { seconds ->
                     FilterChip(
                         selected = vm.patrolInterval == seconds,
-                        onClick = { vm.setPatrolInterval(seconds) },
+                        onClick = { vm.updatePatrolInterval(seconds) },
                         label = { Text("${seconds}秒") }
                     )
                 }
@@ -133,7 +133,7 @@ fun PatrolScreen(vm: AppViewModel) {
                     onClick = {
                         val next = selected.toMutableList()
                         if (checked) next.remove(device.code) else if (next.size < 100) next.add(device.code)
-                        vm.setPatrolDevices(vm.devices.mapNotNull { d -> d.code.takeIf { it in next } })
+                        vm.updatePatrolDevices(vm.devices.mapNotNull { d -> d.code.takeIf { it in next } })
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.medium,

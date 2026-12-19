@@ -291,28 +291,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeSlot(index: Int) = setSlot(index, "")
 
-    fun setQuality(value: String) {
+    fun updateQuality(value: String) {
         quality = value
         prefs.quality = value
     }
 
-    fun setRealtimeHardware(value: Boolean) {
+    fun updateRealtimeHardware(value: Boolean) {
         realtimeHardware = value
         prefs.realtimeHardware = value
     }
 
-    fun setCloudHardware(value: Boolean) {
+    fun updateCloudHardware(value: Boolean) {
         cloudHardware = value
         prefs.cloudHardware = value
     }
 
-    fun setPatrolDevices(codes: List<String>) {
+    fun updatePatrolDevices(codes: List<String>) {
         val limit = 100
         patrolDevices = codes.take(limit)
         prefs.patrolDevices = patrolDevices
     }
 
-    fun setPatrolInterval(seconds: Int) {
+    fun updatePatrolInterval(seconds: Int) {
         val safe = seconds.coerceAtLeast(30)
         patrolInterval = safe
         prefs.patrolInterval = safe
@@ -339,7 +339,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         loadCloudFiles()
     }
 
-    fun setCloudDate(date: String) {
+    fun updateCloudDate(date: String) {
         cloudDate = date
         prefs.cloudDate = date
         loadCloudFiles()

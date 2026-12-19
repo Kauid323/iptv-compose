@@ -98,7 +98,7 @@ fun MonitorScreen(vm: AppViewModel, onFullscreen: (Device) -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    QualitySwitch(quality = vm.quality, onChange = vm::setQuality)
+                    QualitySwitch(quality = vm.quality, onChange = vm::updateQuality)
                     Spacer(Modifier.width(8.dp))
                     FilledTonalIconButton(onClick = { vm.loadDevices() }) {
                         Icon(Icons.Filled.Refresh, contentDescription = "刷新")
@@ -394,7 +394,7 @@ fun FullMonitorScreen(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            QualitySwitch(quality = vm.quality, onChange = vm::setQuality)
+            QualitySwitch(quality = vm.quality, onChange = vm::updateQuality)
             Spacer(Modifier.width(12.dp))
             FilledTonalButton(onClick = { showExitConfirm = true }) {
                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))

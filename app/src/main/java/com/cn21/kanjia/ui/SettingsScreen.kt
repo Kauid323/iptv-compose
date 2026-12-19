@@ -77,14 +77,14 @@ fun SettingsScreen(vm: AppViewModel) {
                     title = "实时视频解码",
                     description = "影响实时监控画面的解码方式，切换后重新取流生效",
                     hardware = vm.realtimeHardware,
-                    onChange = vm::setRealtimeHardware
+                    onChange = vm::updateRealtimeHardware
                 )
                 HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
                 DecodeOption(
                     title = "云回看解码",
                     description = "影响云端录像的解码方式",
                     hardware = vm.cloudHardware,
-                    onChange = vm::setCloudHardware
+                    onChange = vm::updateCloudHardware
                 )
                 Spacer(Modifier.height(14.dp))
                 Text(

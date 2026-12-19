@@ -111,7 +111,7 @@ fun CloudScreen(vm: AppViewModel) {
                 items(dates, key = { it }) { date ->
                     FilterChip(
                         selected = date == vm.cloudDate,
-                        onClick = { vm.setCloudDate(date) },
+                        onClick = { vm.updateCloudDate(date) },
                         label = {
                             Text(
                                 when (date) {
