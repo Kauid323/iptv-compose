@@ -105,7 +105,7 @@ dependencies {
 
     // VLC 作为 Media3 无法播放 H.265（SDP 缺少 sprop-*）时的备用播放器。
     // 只打包 arm64-v8a 原生库（见 defaultConfig.ndk.abiFilters）。
-    implementation("org.videolan.android:libvlc-all:3.7.8")
+    implementation("org.videolan.android:libvlc-all:3.6.0")
     // VLC 的 DisplayManager 类签名引用了这两个库
     implementation("androidx.lifecycle:lifecycle-livedata-core:2.10.0")
     implementation("androidx.collection:collection:1.5.0")
