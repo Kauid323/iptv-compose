@@ -40,7 +40,7 @@ fun SettingsScreen(vm: AppViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 28.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("设置", style = MaterialTheme.typography.headlineMedium)
@@ -54,7 +54,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 Text("账号", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    vm.prefs.mobile.ifBlank { "已登录" },
+                    vm.accountName.ifBlank { "已登录" },
                     style = MaterialTheme.typography.titleMedium
                 )
                 Spacer(Modifier.height(4.dp))
@@ -104,7 +104,7 @@ fun SettingsScreen(vm: AppViewModel) {
             Column {
                 SettingRow(
                     title = "版本升级",
-                    subtitle = "当前版本 v2.0.0",
+                    subtitle = "当前版本 v2.1.0",
                     onClick = { dialog = "version" }
                 )
                 HorizontalDivider()

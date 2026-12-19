@@ -44,7 +44,7 @@ import com.cn21.kanjia.data.Crypto
 import com.cn21.kanjia.data.Device
 import com.cn21.kanjia.player.CloudVideoPlayer
 import com.cn21.kanjia.ui.components.ErrorView
-import com.cn21.kanjia.ui.components.FocusCard
+import com.cn21.kanjia.ui.components.KanJiaCard
 import com.cn21.kanjia.ui.components.LoadingView
 import com.cn21.kanjia.ui.components.PillLabel
 
@@ -70,7 +70,7 @@ fun CloudScreen(vm: AppViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
@@ -93,7 +93,7 @@ fun CloudScreen(vm: AppViewModel) {
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("设备", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(48.dp))
+            Text("设备", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(40.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(vm.devices, key = { it.code }) { item ->
                     FilterChip(
@@ -106,7 +106,7 @@ fun CloudScreen(vm: AppViewModel) {
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("日期", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(48.dp))
+            Text("日期", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(40.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(dates, key = { it }) { date ->
                     FilterChip(
@@ -153,7 +153,8 @@ fun CloudScreen(vm: AppViewModel) {
             }
             else -> LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)
             ) {
                 items(vm.cloudClips, key = { it.id + it.startTime }) { item ->
                     CloudClipRow(clip = item, onClick = { vm.playCloudClip(device, item) })
@@ -166,7 +167,7 @@ fun CloudScreen(vm: AppViewModel) {
 
 @Composable
 private fun CloudClipRow(clip: CloudClip, onClick: () -> Unit) {
-    FocusCard(
+    KanJiaCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
@@ -248,7 +249,7 @@ fun CloudPlayerOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.Black.copy(alpha = 0.55f))
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {

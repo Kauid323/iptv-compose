@@ -52,6 +52,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var smsCountdown by mutableIntStateOf(0)
         private set
     var smsMessage by mutableStateOf<String?>(null)
+    var accountName by mutableStateOf(prefs.mobile)
+        private set
 
     // 设备
     var devices by mutableStateOf<List<Device>>(emptyList())
@@ -160,7 +162,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     smsMessage = "验证码已发送"
                     startCountdown()
                 } else {
-                    smsMessage = res.msg?.takeIf { it.isNotBlank() } ?: "发送失败，请稍后重试"
+                    val code = res.result ?: res.code
+                    val msg = res.msg?.takeIf { it.isNotBlank() } ?: "发送失败，请稍后重试"
+                    smsMessage = if (code != null) "$msg（$code）" else msg
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -186,53 +190,89 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             smsMessage = "请输入正确的手机号"
             return
         }
-        if (code.length < 4) {
+        if (code.isBlank()) {
             smsMessage = "请输入验证码"
             return
         }
+        if (loginBusy) {
+            smsMessage = "正在登录，请稍候…"
+            return
+        }
+        loginBusy = true
+        loginError = null
+        smsMessage = null
         viewModelScope.launch {
-            loginBusy = true
-            loginError = null
             try {
                 val res = api.smsLoginSubmit(mobile, code)
                 val newToken = res.data?.accessToken ?: res.accessToken
                 if (res.result == 0 && !newToken.isNullOrBlank()) {
-                    finishLogin(newToken)
+                    finishLogin(
+                        newToken,
+                        res.data?.mobile?.takeIf { it.isNotBlank() } ?: mobile
+                    )
                 } else {
-                    loginError = res.msg?.takeIf { it.isNotBlank() } ?: "验证码登录失败，请重试"
+                    loginError = loginErrorMessage(res.result, res.msg)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                loginError = e.message ?: "登录失败"
+                loginError = e.message ?: "登录失败，请检查网络后重试"
             } finally {
                 loginBusy = false
             }
         }
     }
 
-    private suspend fun finishLogin(newToken: String) {
+    private fun loginErrorMessage(code: Int, msg: String?): String {
+        val text = msg?.takeIf { it.isNotBlank() }
+        return when {
+            // 50051：服务端校验短信验证码失败（错误、过期或已使用）
+            code == 50051 -> "验证码不正确或已过期，请重新获取（50051）"
+            text != null && text != "提交登录验证码失败" -> "$text（$code）"
+            text != null -> "$text（$code），请重新获取验证码后再试"
+            else -> "登录失败（$code），请稍后重试"
+        }
+    }
+
+    /**
+     * 服务端已返回 accessToken 即视为登录成功。
+     * 用户资料 (getUserInfo) 只做后台补全，失败不影响登录。
+     */
+    private suspend fun finishLogin(newToken: String, mobileHint: String? = null) {
         loginBusy = true
         loginError = null
         try {
-            val name = api.getUserInfo(newToken)
-            if (name.isNullOrBlank()) {
-                loginError = "登录失败，请重试"
-                return
-            }
+            val display = mobileHint?.takeIf { it.isNotBlank() }
+                ?: prefs.mobile.takeIf { it.isNotBlank() }
+                ?: "已登录"
             qrJob?.cancel()
             token = newToken
             prefs.token = newToken
-            prefs.mobile = name
+            prefs.mobile = display
             prefs.hadLogin = true
+            accountName = display
             authenticated = true
             loginError = null
             smsMessage = null
             loadDevices()
+            // 后台补全手机号等信息，失败不提示
+            viewModelScope.launch {
+                val name = try {
+                    api.getUserInfo(newToken)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (!name.isNullOrBlank() && token == newToken) {
+                    prefs.mobile = name
+                    accountName = name
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            loginError = e.message ?: "登录失败"
+            loginError = e.message ?: "登录失败，请重试"
         } finally {
             loginBusy = false
         }
@@ -424,6 +464,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         qrExpired = false
         smsSent = false
         smsMessage = null
+        accountName = ""
     }
 
     fun refreshAll() {

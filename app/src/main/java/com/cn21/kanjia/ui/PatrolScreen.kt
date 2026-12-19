@@ -43,7 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cn21.kanjia.data.Device
 import com.cn21.kanjia.player.StreamSurface
-import com.cn21.kanjia.ui.components.FocusCard
+import com.cn21.kanjia.ui.components.KanJiaCard
 import com.cn21.kanjia.ui.components.KanJiaDialog
 import com.cn21.kanjia.ui.components.PillLabel
 
@@ -74,7 +74,7 @@ fun PatrolScreen(vm: AppViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("设备轮巡", style = MaterialTheme.typography.headlineMedium)
@@ -91,23 +91,27 @@ fun PatrolScreen(vm: AppViewModel) {
             Text(
                 "轮巡间隔",
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.width(88.dp)
+                modifier = Modifier.weight(1f)
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                INTERVAL_OPTIONS.forEach { seconds ->
-                    FilterChip(
-                        selected = vm.patrolInterval == seconds,
-                        onClick = { vm.updatePatrolInterval(seconds) },
-                        label = { Text("${seconds}秒") }
-                    )
-                }
-            }
-            Spacer(Modifier.weight(1f))
             Text(
                 "已选 ${selected.size} 台",
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary
             )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            INTERVAL_OPTIONS.forEach { seconds ->
+                FilterChip(
+                    selected = vm.patrolInterval == seconds,
+                    onClick = { vm.updatePatrolInterval(seconds) },
+                    label = { Text("${seconds}秒", maxLines = 1) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
 
         Row(
@@ -125,11 +129,12 @@ fun PatrolScreen(vm: AppViewModel) {
 
         LazyColumn(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp)
         ) {
             items(vm.devices, key = { it.code }) { device ->
                 val checked = device.code in selected
-                FocusCard(
+                KanJiaCard(
                     onClick = {
                         val next = selected.toMutableList()
                         if (checked) next.remove(device.code) else if (next.size < 100) next.add(device.code)
@@ -173,25 +178,25 @@ fun PatrolScreen(vm: AppViewModel) {
             }
         }
 
+        Button(
+            onClick = { running = true },
+            enabled = selected.size >= 5,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text("开始轮巡")
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(
-                onClick = { running = true },
-                enabled = selected.size >= 5
-            ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("开始轮巡")
-            }
-            Spacer(Modifier.width(16.dp))
             Text(
                 "每${vm.patrolInterval}秒切换一组画面",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
             )
-            Spacer(Modifier.weight(1f))
             TextButton(onClick = { showGuide = true }) { Text("轮巡操作指引") }
         }
     }

@@ -2,13 +2,14 @@ package com.cn21.kanjia.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,11 +57,12 @@ import com.cn21.kanjia.data.Device
 import com.cn21.kanjia.data.PtzDirection
 import com.cn21.kanjia.player.StreamSurface
 import com.cn21.kanjia.ui.components.ErrorView
-import com.cn21.kanjia.ui.components.FocusCard
+import com.cn21.kanjia.ui.components.KanJiaCard
 import com.cn21.kanjia.ui.components.KanJiaDialog
 import com.cn21.kanjia.ui.components.LoadingView
 import com.cn21.kanjia.ui.components.PillLabel
 import com.cn21.kanjia.ui.components.QualitySwitch
+import com.cn21.kanjia.ui.components.SectionTitle
 
 @Composable
 fun MonitorScreen(vm: AppViewModel, onFullscreen: (Device) -> Unit) {
@@ -83,8 +85,8 @@ fun MonitorScreen(vm: AppViewModel, onFullscreen: (Device) -> Unit) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -93,14 +95,13 @@ fun MonitorScreen(vm: AppViewModel, onFullscreen: (Device) -> Unit) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("实时监控", style = MaterialTheme.typography.headlineMedium)
                         Text(
-                            text = "在线 $onlineCount / ${vm.devices.size}   您还可设置${4 - occupied}台摄像机",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "在线 $onlineCount / ${vm.devices.size} 台 · 还可添加 ${4 - occupied} 个画面",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     QualitySwitch(quality = vm.quality, onChange = vm::updateQuality)
-                    Spacer(Modifier.width(8.dp))
-                    FilledTonalIconButton(onClick = { vm.loadDevices() }) {
+                    IconButton(onClick = { vm.loadDevices() }) {
                         Icon(Icons.Filled.Refresh, contentDescription = "刷新")
                     }
                 }
@@ -113,33 +114,57 @@ fun MonitorScreen(vm: AppViewModel, onFullscreen: (Device) -> Unit) {
                     )
                 }
 
-                Column(
+                LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
-                    for (row in 0 until 2) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            for (col in 0 until 2) {
-                                val index = row * 2 + col
-                                val code = vm.slots.getOrNull(index) ?: ""
-                                val device = if (code.isNotBlank()) vm.deviceByCode(code) else null
-                                MonitorTile(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight(),
-                                    index = index,
-                                    device = device,
-                                    vm = vm,
-                                    onPick = { pickerSlot = index },
-                                    onFullscreen = { device?.let(onFullscreen) }
-                                )
+                    item {
+                        // 2x2 四宫格
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            for (row in 0 until 2) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    for (col in 0 until 2) {
+                                        val index = row * 2 + col
+                                        val code = vm.slots.getOrNull(index) ?: ""
+                                        val device = if (code.isNotBlank()) vm.deviceByCode(code) else null
+                                        MonitorTile(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .aspectRatio(1.05f),
+                                            index = index,
+                                            device = device,
+                                            vm = vm,
+                                            onPick = { pickerSlot = index },
+                                            onFullscreen = { device?.let(onFullscreen) }
+                                        )
+                                    }
+                                }
                             }
                         }
+                    }
+
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SectionTitle("全部设备", modifier = Modifier.weight(1f))
+                            Text(
+                                "点击设备进入画面",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    items(vm.devices, key = { it.code }) { device ->
+                        DeviceListRow(device = device, onClick = { onFullscreen(device) })
                     }
                 }
             }
@@ -156,6 +181,43 @@ fun MonitorScreen(vm: AppViewModel, onFullscreen: (Device) -> Unit) {
                 pickerSlot = null
             }
         )
+    }
+}
+
+@Composable
+private fun DeviceListRow(device: Device, onClick: () -> Unit) {
+    KanJiaCard(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    device.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    device.code,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            PillLabel(if (device.online) "在线" else "离线")
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                Icons.Filled.Fullscreen,
+                contentDescription = "进入画面",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp)
+            )
+        }
     }
 }
 
@@ -196,7 +258,7 @@ private fun MonitorTile(
 ) {
     val code = vm.slots.getOrNull(index) ?: ""
     if (device == null) {
-        FocusCard(
+        KanJiaCard(
             onClick = onPick,
             modifier = modifier,
             shape = MaterialTheme.shapes.large,
@@ -210,22 +272,14 @@ private fun MonitorTile(
                 Icon(
                     imageVector = if (code.isBlank()) Icons.Filled.Add else Icons.Filled.Videocam,
                     contentDescription = null,
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(36.dp),
                     tint = MaterialTheme.colorScheme.primary
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (code.isBlank()) "添加设备" else "设备已移除，点击更换",
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.bodyMedium
                 )
-                if (code.isBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "您还可设置${4 - vm.slots.count { it.isNotBlank() }}台摄像机",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
         }
         return
@@ -235,6 +289,7 @@ private fun MonitorTile(
         modifier = modifier
             .clip(MaterialTheme.shapes.large)
             .background(Color.Black)
+            .clickable(onClick = onFullscreen)
     ) {
         StreamSurface(
             online = device.online,
@@ -249,39 +304,48 @@ private fun MonitorTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.Black.copy(alpha = 0.45f))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = device.name,
                 color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
             PillLabel(if (device.online) "在线" else "离线")
         }
 
-        // 底部操作
+        // 底部操作（更换 / 删除）；点击画面本身进入全屏
         Row(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(8.dp),
+                .padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            FilledTonalButton(onClick = onFullscreen) {
-                Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("进入画面")
+            FilledTonalIconButton(
+                onClick = onPick,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    Icons.Filled.SwapHoriz,
+                    contentDescription = "更换画面",
+                    modifier = Modifier.size(20.dp)
+                )
             }
-            FilledTonalIconButton(onClick = onPick) {
-                Icon(Icons.Filled.SwapHoriz, contentDescription = "更换画面")
-            }
-            FilledTonalIconButton(onClick = { vm.removeSlot(index) }) {
-                Icon(Icons.Filled.Delete, contentDescription = "删除画面")
+            FilledTonalIconButton(
+                onClick = { vm.removeSlot(index) },
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = "删除画面",
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
@@ -306,14 +370,11 @@ fun DevicePickerDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(vm.devices, key = { it.code }) { device ->
-                        FocusCard(
+                        KanJiaCard(
                             onClick = { onSelect(device.code) },
                             modifier = Modifier.fillMaxWidth(),
                             shape = MaterialTheme.shapes.medium,
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                horizontal = 16.dp,
-                                vertical = 12.dp
-                            )
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -377,14 +438,14 @@ fun FullMonitorScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.Black.copy(alpha = 0.5f))
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     device.name,
                     color = Color.White,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -395,11 +456,13 @@ fun FullMonitorScreen(
                 )
             }
             QualitySwitch(quality = vm.quality, onChange = vm::updateQuality)
-            Spacer(Modifier.width(12.dp))
-            FilledTonalButton(onClick = { showExitConfirm = true }) {
-                Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("退出")
+            Spacer(Modifier.width(6.dp))
+            IconButton(onClick = { showExitConfirm = true }) {
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = "退出",
+                    tint = Color.White
+                )
             }
         }
 
@@ -408,7 +471,7 @@ fun FullMonitorScreen(
             PtzPad(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(24.dp),
+                    .padding(16.dp),
                 onDirection = { vm.sendPtz(device, it) }
             )
         }
@@ -440,23 +503,23 @@ private fun PtzPad(
         color = Color.Black.copy(alpha = 0.55f)
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             PtzButton(Icons.Filled.KeyboardArrowUp, "向上") { onDirection(PtzDirection.UP) }
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 PtzButton(Icons.Filled.KeyboardArrowLeft, "向左") { onDirection(PtzDirection.LEFT) }
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(44.dp)
                         .clip(MaterialTheme.shapes.medium)
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text("PTZ", color = Color.White, style = MaterialTheme.typography.labelMedium)
                 }
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 PtzButton(Icons.Filled.KeyboardArrowRight, "向右") { onDirection(PtzDirection.RIGHT) }
             }
             PtzButton(Icons.Filled.KeyboardArrowDown, "向下") { onDirection(PtzDirection.DOWN) }
@@ -472,8 +535,8 @@ private fun PtzButton(
 ) {
     FilledTonalIconButton(
         onClick = onClick,
-        modifier = Modifier.size(52.dp)
+        modifier = Modifier.size(44.dp)
     ) {
-        Icon(icon, contentDescription = description)
+        Icon(icon, contentDescription = description, modifier = Modifier.size(22.dp))
     }
 }

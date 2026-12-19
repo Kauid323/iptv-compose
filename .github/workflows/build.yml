@@ -13,12 +13,17 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_KEYSTORE_PATH: ${{ github.workspace }}/signing/release.jks
+      RELEASE_KEY_ALIAS: kanjia
+      RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD || 'kanjia-2026' }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || 'kanjia-2026' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -28,12 +33,36 @@ jobs:
         with:
           gradle-version: '8.14.3'
 
-      - name: Build debug APK
-        run: gradle :app:assembleDebug --stacktrace
+      - name: Prepare release signing key
+        run: |
+          mkdir -p signing
+          if [ -n "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > signing/release.jks
+            echo "使用 Secret 中保存的固定签名证书"
+          else
+            keytool -genkeypair -v \
+              -keystore signing/release.jks \
+              -storepass "$RELEASE_KEYSTORE_PASSWORD" \
+              -keypass "$RELEASE_KEY_PASSWORD" \
+              -alias "$RELEASE_KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=KanJia, OU=Personal, O=KanJia, L=Beijing, ST=Beijing, C=CN"
+            echo "未配置 Secret，已生成本次构建的临时签名证书（release 每次安装需先卸载旧版）"
+          fi
 
-      - name: Upload APK
+      - name: Build debug and release APK
+        run: gradle :app:assembleDebug :app:assembleRelease --stacktrace
+
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: kanjia-compose-debug
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kanjia-compose-release
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error

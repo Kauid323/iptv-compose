@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -27,27 +28,18 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.filled.Refresh
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -132,10 +124,10 @@ fun KanJiaDialog(
 }
 
 /**
- * 电视端可聚焦卡片：聚焦时显示主色描边和高亮底色。
+ * 手机端可点击卡片：点击有水波纹，不再依赖焦点高亮。
  */
 @Composable
-fun FocusCard(
+fun KanJiaCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.medium,
@@ -143,19 +135,14 @@ fun FocusCard(
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable BoxScope.() -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val background = if (focused) MaterialTheme.colorScheme.primaryContainer else color
-    val border = if (focused) {
-        BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-    } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-    }
     Box(
         modifier = modifier
             .clip(shape)
-            .background(background)
-            .border(border, shape)
-            .onFocusChanged { focused = it.isFocused }
+            .background(color)
+            .border(
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                shape
+            )
             .clickable(onClick = onClick)
             .padding(contentPadding),
         content = content
@@ -250,33 +237,5 @@ fun PillLabel(text: String, modifier: Modifier = Modifier) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-@Composable
-fun TvButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    filled: Boolean = true,
-    leading: (@Composable () -> Unit)? = null
-) {
-    if (filled) {
-        Button(onClick = onClick, modifier = modifier, enabled = enabled) {
-            if (leading != null) {
-                leading()
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(text)
-        }
-    } else {
-        OutlinedButton(onClick = onClick, modifier = modifier, enabled = enabled) {
-            if (leading != null) {
-                leading()
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(text)
-        }
     }
 }

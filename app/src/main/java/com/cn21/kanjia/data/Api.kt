@@ -169,9 +169,15 @@ class Api(private val tokenProvider: () -> String) {
         val dto = runCatching { json.decodeFromJsonElement(LoginDto.serializer(), root) }
             .getOrElse { LoginDto(result = code) }
         return if (token != null && (code == 0 || root.int("code") == 0)) {
-            dto.copy(result = 0, data = TokenDto(accessToken = token))
+            // 保留 data 里的 mobile 等字段，只把 accessToken 换成解密后的值
+            dto.copy(
+                result = 0,
+                data = (dto.data ?: TokenDto()).copy(accessToken = token)
+            )
+        } else if (code == 0) {
+            dto.copy(result = -1, msg = dto.msg ?: "登录响应缺少访问令牌")
         } else {
-            dto.copy(result = if (code == 0) -1 else code)
+            dto.copy(result = code)
         }
     }
 
