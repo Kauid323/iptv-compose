@@ -3,6 +3,7 @@ package com.cn21.kanjia.player
 import android.content.Context
 import android.net.Uri
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -112,6 +113,19 @@ private fun applyMediaSource(player: ExoPlayer, uri: Uri, forceTcp: Boolean) {
     }
 }
 
+/** SDP 缺少 sprop-vps/sps/pps 或 H.264 的 sprop-parameter-sets 时，Media3 无法初始化解码器。 */
+private fun Throwable.isMissingCodecConfig(): Boolean {
+    var t: Throwable? = this
+    while (t != null) {
+        val m = t.message.orEmpty()
+        if (m.contains("sprop", ignoreCase = true) ||
+            m.contains("missing attribute fmtp", ignoreCase = true)
+        ) return true
+        t = t.cause
+    }
+    return false
+}
+
 private fun playerErrorText(error: PlaybackException): String {
     val detail = error.cause?.message?.take(120)
     val base = "播放失败（${error.errorCodeName}）"
@@ -129,6 +143,8 @@ fun StreamSurface(
     playKey: String,
     hardware: Boolean,
     resolveUrl: suspend () -> String,
+    quality: String = "1",
+    onCodecFallback: ((failedQuality: String) -> Boolean)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -138,7 +154,9 @@ fun StreamSurface(
     var forceTcp by remember(playKey) { mutableStateOf(true) }
     var retriedUdp by remember(playKey) { mutableStateOf(false) }
     var lastUrl by remember(playKey) { mutableStateOf<String?>(null) }
+    var triedCodecFallback by remember(playKey) { mutableStateOf(false) }
     val currentResolve by rememberUpdatedState(resolveUrl)
+    val currentCodecFallback by rememberUpdatedState(onCodecFallback)
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -149,6 +167,24 @@ fun StreamSurface(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // Media3 不会从码流里提取 VPS/SPS/PPS。遇到 SDP 缺少 sprop-* 的 H.265 摄像机时，
+                // 先切到另一档清晰度重试（通常标清是 H.264）；都失败再展示具体原因。
+                if (error.isMissingCodecConfig()) {
+                    if (!triedCodecFallback && currentCodecFallback?.invoke(quality) == true) {
+                        triedCodecFallback = true
+                        status = PlayStatus.Loading
+                        Toast.makeText(
+                            context,
+                            "当前码流缺少解码参数，已自动切换清晰度重试",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        status = PlayStatus.Error(
+                            playerErrorText(error) + "\n该摄像机码流缺少 SPS/PPS 初始化参数，已尝试切换清晰度仍无法播放"
+                        )
+                    }
+                    return
+                }
                 // RTSP 默认强制 TCP（与原客户端一致）；个别摄像机只支持 UDP，失败后自动降级重试一次
                 if (isRtspUrl(lastUrl) && !retriedUdp) {
                     retriedUdp = true

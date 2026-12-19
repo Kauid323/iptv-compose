@@ -13,8 +13,8 @@ android {
         applicationId = "com.cn21.kanjia"
         minSdk = 23
         targetSdk = 36
-        versionCode = 4
-        versionName = "2.1.1"
+        versionCode = 5
+        versionName = "2.1.2"
     }
 
     signingConfigs {
