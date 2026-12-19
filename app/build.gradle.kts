@@ -13,8 +13,12 @@ android {
         applicationId = "com.cn21.kanjia"
         minSdk = 23
         targetSdk = 36
-        versionCode = 5
-        versionName = "2.1.2"
+        versionCode = 6
+        versionName = "2.1.3"
+        ndk {
+            // 只保留 arm64-v8a：VLC 每个 ABI 的原生库约 20MB，多一个 ABI 体积就翻倍
+            abiFilters += "arm64-v8a"
+        }
     }
 
     signingConfigs {
@@ -58,6 +62,10 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // 压缩原生库，APK 从约 45MB 降到 20MB 级别（安装时会解压）
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -94,4 +102,11 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.11.1")
+
+    // VLC 作为 Media3 无法播放 H.265（SDP 缺少 sprop-*）时的备用播放器。
+    // 只打包 arm64-v8a 原生库（见 defaultConfig.ndk.abiFilters）。
+    implementation("org.videolan.android:libvlc-all:3.7.8")
+    // VLC 的 DisplayManager 类签名引用了这两个库
+    implementation("androidx.lifecycle:lifecycle-livedata-core:2.10.0")
+    implementation("androidx.collection:collection:1.5.0")
 }

@@ -273,8 +273,6 @@ private fun PatrolRunning(vm: AppViewModel, onStop: () -> Unit) {
                                     playKey = "patrol_${device.code}_${vm.quality}",
                                     hardware = vm.realtimeHardware,
                                     resolveUrl = { vm.resolveStream(device, vm.quality) },
-                                    quality = vm.quality,
-                                    onCodecFallback = { failed -> vm.fallbackQualityForCodec(device.code, failed) },
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 Row(

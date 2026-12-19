@@ -31,3 +31,10 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# VLC：libvlcjni.so 按固定类名/方法名注册 JNI 回调，整个包必须保留
+-keep class org.videolan.** { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+-dontwarn org.videolan.**

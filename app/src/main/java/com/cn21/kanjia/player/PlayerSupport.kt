@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -17,6 +18,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,11 +45,15 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.cn21.kanjia.KanJiaApplication
 import com.cn21.kanjia.data.Crypto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 import javax.crypto.Cipher
 import javax.crypto.CipherInputStream
@@ -143,8 +149,33 @@ fun StreamSurface(
     playKey: String,
     hardware: Boolean,
     resolveUrl: suspend () -> String,
-    quality: String = "1",
-    onCodecFallback: ((failedQuality: String) -> Boolean)? = null,
+    modifier: Modifier = Modifier
+) {
+    // Media3 不会从码流中提取 H.265 的 VPS/SPS/PPS；遇到缺少 sprop-* 的 SDP 时
+    // 改用 VLC 解码（VLC 会从码流里读取参数集）。
+    var useVlc by remember(playKey) { mutableStateOf(false) }
+    if (useVlc) {
+        VlcStreamSurface(online, playKey, hardware, resolveUrl, modifier)
+    } else {
+        ExoStreamSurface(
+            online = online,
+            playKey = playKey,
+            hardware = hardware,
+            resolveUrl = resolveUrl,
+            onUseVlc = { useVlc = true },
+            modifier = modifier
+        )
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun ExoStreamSurface(
+    online: Boolean,
+    playKey: String,
+    hardware: Boolean,
+    resolveUrl: suspend () -> String,
+    onUseVlc: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -154,9 +185,8 @@ fun StreamSurface(
     var forceTcp by remember(playKey) { mutableStateOf(true) }
     var retriedUdp by remember(playKey) { mutableStateOf(false) }
     var lastUrl by remember(playKey) { mutableStateOf<String?>(null) }
-    var triedCodecFallback by remember(playKey) { mutableStateOf(false) }
     val currentResolve by rememberUpdatedState(resolveUrl)
-    val currentCodecFallback by rememberUpdatedState(onCodecFallback)
+    val currentOnUseVlc by rememberUpdatedState(onUseVlc)
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -167,22 +197,15 @@ fun StreamSurface(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // Media3 不会从码流里提取 VPS/SPS/PPS。遇到 SDP 缺少 sprop-* 的 H.265 摄像机时，
-                // 先切到另一档清晰度重试（通常标清是 H.264）；都失败再展示具体原因。
+                // SDP 缺少 sprop-* 时 Media3 永远无法初始化 H.265 解码器，直接交给 VLC。
                 if (error.isMissingCodecConfig()) {
-                    if (!triedCodecFallback && currentCodecFallback?.invoke(quality) == true) {
-                        triedCodecFallback = true
-                        status = PlayStatus.Loading
-                        Toast.makeText(
-                            context,
-                            "当前码流缺少解码参数，已自动切换清晰度重试",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    } else {
-                        status = PlayStatus.Error(
-                            playerErrorText(error) + "\n该摄像机码流缺少 SPS/PPS 初始化参数，已尝试切换清晰度仍无法播放"
-                        )
-                    }
+                    status = PlayStatus.Loading
+                    Toast.makeText(
+                        context,
+                        "当前码流缺少 SPS/PPS，已切换到 VLC 引擎重试",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    currentOnUseVlc()
                     return
                 }
                 // RTSP 默认强制 TCP（与原客户端一致）；个别摄像机只支持 UDP，失败后自动降级重试一次
@@ -240,6 +263,128 @@ fun StreamSurface(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = current.message,
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyLarge,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = {
+                            status = PlayStatus.Loading
+                            attempt++
+                        }) { Text("重新连接") }
+                        if (isRtspUrl(lastUrl)) {
+                            TextButton(onClick = { currentOnUseVlc() }) {
+                                Text("用 VLC 播放")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * VLC 实时播放后端。用于 Media3 无法处理的 SDP（缺少 sprop-vps/sps/pps），
+ * VLC 会从码流本身读取参数集。原生库只打包 arm64-v8a 以控制体积。
+ */
+@Composable
+private fun VlcStreamSurface(
+    online: Boolean,
+    playKey: String,
+    hardware: Boolean,
+    resolveUrl: suspend () -> String,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val libVlc = remember { (context.applicationContext as KanJiaApplication).container.libVlc }
+    val player = remember { MediaPlayer(libVlc) }
+    var status by remember { mutableStateOf<PlayStatus>(PlayStatus.Loading) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var forceTcp by remember { mutableStateOf(true) }
+    var retriedUdp by remember { mutableStateOf(false) }
+    val currentResolve by rememberUpdatedState(resolveUrl)
+    val currentHardware by rememberUpdatedState(hardware)
+
+    DisposableEffect(player) {
+        val listener = object : MediaPlayer.EventListener {
+            override fun onEvent(event: MediaPlayer.Event) {
+                when (event.type) {
+                    MediaPlayer.Event.Playing -> status = PlayStatus.Playing
+                    MediaPlayer.Event.EndReached -> status = PlayStatus.Error("播放结束")
+                    MediaPlayer.Event.EncounteredError -> {
+                        // 与 Media3 路径一样：TCP 失败后自动改用 UDP 重试一次
+                        if (forceTcp && !retriedUdp) {
+                            retriedUdp = true
+                            forceTcp = false
+                            status = PlayStatus.Loading
+                            attempt++
+                        } else {
+                            status = PlayStatus.Error("VLC 播放失败（RTSP 连接或解码错误）")
+                        }
+                    }
+                }
+            }
+        }
+        player.setEventListener(listener)
+        onDispose {
+            runCatching { player.stop() }
+            runCatching { player.detachViews() }
+            runCatching { player.release() }
+        }
+    }
+
+    LaunchedEffect(playKey, hardware, online, attempt, forceTcp) {
+        if (!online && attempt == 0) {
+            status = PlayStatus.Error("与摄像机断开连接")
+            return@LaunchedEffect
+        }
+        status = PlayStatus.Loading
+        runCatching {
+            val url = currentResolve()
+            val media = Media(libVlc, Uri.parse(url))
+            media.setHWDecoderEnabled(currentHardware, false)
+            media.addOption(":network-caching=1000")
+            media.addOption(":live-caching=300")
+            if (forceTcp) media.addOption(":rtsp-tcp")
+            player.setMedia(media)
+            media.release()
+            player.play()
+        }.onFailure { error ->
+            status = PlayStatus.Error("VLC 播放失败：${error.message ?: "获取视频地址失败"}")
+        }
+    }
+
+    Box(modifier = modifier.background(Color.Black)) {
+        AndroidView(
+            factory = { ctx ->
+                VLCVideoLayout(ctx).also { layout ->
+                    player.attachViews(layout, null, false, false)
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+        when (val current = status) {
+            is PlayStatus.Playing -> Unit
+            is PlayStatus.Loading -> {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(12.dp))
+                    Text("VLC 连接中，请稍候", color = Color.White)
+                }
+            }
+            is PlayStatus.Error -> {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = current.message,

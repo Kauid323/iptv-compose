@@ -331,26 +331,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeSlot(index: Int) = setSlot(index, "")
 
-    private val codecFallbacksTried = mutableSetOf<String>()
-
     fun updateQuality(value: String) {
         quality = value
         prefs.quality = value
-    }
-
-    /**
-     * 摄像机当前码流为 H.265 且 SDP 不带 sprop-vps/sps/pps 时，Media3 无法解码。
-     * 自动切到另一档清晰度重试；每个设备每个清晰度只自动切一次，避免来回切换。
-     */
-    fun fallbackQualityForCodec(deviceCode: String, failedQuality: String): Boolean {
-        if (quality != failedQuality) return false
-        val key = "$deviceCode:$failedQuality"
-        if (!codecFallbacksTried.add(key)) return false
-        if (codecFallbacksTried.size > 200) codecFallbacksTried.clear()
-        val other = if (failedQuality == "1") "0" else "1"
-        quality = other
-        prefs.quality = other
-        return true
     }
 
     fun updateRealtimeHardware(value: Boolean) {
