@@ -39,6 +39,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.cn21.kanjia.data.Crypto
@@ -91,6 +92,32 @@ private fun PlayerSurface(player: ExoPlayer, modifier: Modifier = Modifier) {
     )
 }
 
+
+private fun isRtspUrl(url: String?): Boolean {
+    val scheme = url?.substringBefore("://")?.lowercase() ?: return false
+    return scheme == "rtsp" || scheme == "rtsps"
+}
+
+/** RTSP 必须显式使用 RtspMediaSource（原客户端 ijkplayer 也强制 rtsp_transport=tcp）。 */
+@OptIn(UnstableApi::class)
+private fun applyMediaSource(player: ExoPlayer, uri: Uri, forceTcp: Boolean) {
+    if (isRtspUrl(uri.toString())) {
+        player.setMediaSource(
+            RtspMediaSource.Factory()
+                .setForceUseRtpTcp(forceTcp)
+                .createMediaSource(MediaItem.fromUri(uri))
+        )
+    } else {
+        player.setMediaItem(MediaItem.fromUri(uri))
+    }
+}
+
+private fun playerErrorText(error: PlaybackException): String {
+    val detail = error.cause?.message?.take(120)
+    val base = "播放失败（${error.errorCodeName}）"
+    return if (detail.isNullOrBlank()) base else "$base\n$detail"
+}
+
 /**
  * 实时视频画面。内部负责取流、播放、重连提示。
  * resolveUrl 由调用方提供（从 ViewModel/仓库取地址）。
@@ -108,6 +135,9 @@ fun StreamSurface(
     val player = remember(playKey, hardware) { buildPlayer(context, hardware) }
     var status by remember(playKey) { mutableStateOf<PlayStatus>(PlayStatus.Loading) }
     var attempt by remember(playKey) { mutableIntStateOf(0) }
+    var forceTcp by remember(playKey) { mutableStateOf(true) }
+    var retriedUdp by remember(playKey) { mutableStateOf(false) }
+    var lastUrl by remember(playKey) { mutableStateOf<String?>(null) }
     val currentResolve by rememberUpdatedState(resolveUrl)
 
     DisposableEffect(player) {
@@ -119,7 +149,14 @@ fun StreamSurface(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                status = PlayStatus.Error("连接摄像机失败，请检查设备网络")
+                // RTSP 默认强制 TCP（与原客户端一致）；个别摄像机只支持 UDP，失败后自动降级重试一次
+                if (isRtspUrl(lastUrl) && !retriedUdp) {
+                    retriedUdp = true
+                    forceTcp = false
+                    attempt++
+                } else {
+                    status = PlayStatus.Error(playerErrorText(error))
+                }
             }
         }
         player.addListener(listener)
@@ -129,7 +166,7 @@ fun StreamSurface(
         }
     }
 
-    LaunchedEffect(playKey, hardware, online, attempt) {
+    LaunchedEffect(playKey, hardware, online, attempt, forceTcp) {
         if (!online && attempt == 0) {
             status = PlayStatus.Error("与摄像机断开连接")
             return@LaunchedEffect
@@ -137,8 +174,9 @@ fun StreamSurface(
         status = PlayStatus.Loading
         runCatching {
             val url = currentResolve()
+            lastUrl = url
             player.stop()
-            player.setMediaItem(MediaItem.fromUri(url))
+            applyMediaSource(player, Uri.parse(url), forceTcp)
             player.prepare()
             player.playWhenReady = true
         }.onFailure { error ->
@@ -251,7 +289,7 @@ private fun UrlPlayer(uri: Uri, hardware: Boolean, modifier: Modifier = Modifier
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                status = PlayStatus.Error("播放失败，请稍后重试")
+                status = PlayStatus.Error(playerErrorText(error))
             }
         }
         player.addListener(listener)
@@ -262,7 +300,8 @@ private fun UrlPlayer(uri: Uri, hardware: Boolean, modifier: Modifier = Modifier
     }
     LaunchedEffect(uri, hardware) {
         runCatching {
-            player.setMediaItem(MediaItem.fromUri(uri))
+            player.stop()
+            applyMediaSource(player, uri, forceTcp = true)
             player.prepare()
             player.playWhenReady = true
         }.onFailure { status = PlayStatus.Error(it.message ?: "播放失败") }
