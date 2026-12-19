@@ -1,0 +1,472 @@
+package com.cn21.kanjia.ui
+
+import android.app.Application
+import android.graphics.BitmapFactory
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.cn21.kanjia.KanJiaApplication
+import com.cn21.kanjia.data.ApiException
+import com.cn21.kanjia.data.CloudClip
+import com.cn21.kanjia.data.CloudPlayback
+import com.cn21.kanjia.data.Device
+import com.cn21.kanjia.data.PtzDirection
+import com.cn21.kanjia.data.QrPollResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+class AppViewModel(application: Application) : AndroidViewModel(application) {
+    private val container = (application as KanJiaApplication).container
+    val prefs = container.prefs
+    private val api = container.api
+    private val repository = container.repository
+
+    // 登录态
+    var token by mutableStateOf(prefs.token)
+        private set
+    var authenticated by mutableStateOf(prefs.token.isNotBlank())
+        private set
+    var loginBusy by mutableStateOf(false)
+        private set
+    var loginError by mutableStateOf<String?>(null)
+    var qrImage by mutableStateOf<ImageBitmap?>(null)
+        private set
+    var qrLoading by mutableStateOf(false)
+        private set
+    var qrExpired by mutableStateOf(false)
+        private set
+    var smsSent by mutableStateOf(false)
+        private set
+    var smsCountdown by mutableIntStateOf(0)
+        private set
+    var smsMessage by mutableStateOf<String?>(null)
+
+    // 设备
+    var devices by mutableStateOf<List<Device>>(emptyList())
+        private set
+    var devicesLoading by mutableStateOf(false)
+        private set
+    var devicesError by mutableStateOf<String?>(null)
+    var slots by mutableStateOf(prefs.slots)
+        private set
+    var quality by mutableStateOf(prefs.quality)
+        private set
+    var realtimeHardware by mutableStateOf(prefs.realtimeHardware)
+        private set
+    var cloudHardware by mutableStateOf(prefs.cloudHardware)
+        private set
+    var patrolDevices by mutableStateOf(prefs.patrolDevices)
+        private set
+    var patrolInterval by mutableIntStateOf(prefs.patrolInterval)
+        private set
+
+    // 云回看
+    var cloudDeviceCode by mutableStateOf(prefs.cloudDevice)
+        private set
+    var cloudDate by mutableStateOf(prefs.cloudDate.ifBlank { today() })
+        private set
+    var cloudClips by mutableStateOf<List<CloudClip>>(emptyList())
+    var cloudLoading by mutableStateOf(false)
+        private set
+    var cloudError by mutableStateOf<String?>(null)
+    var cloudPlayback by mutableStateOf<CloudPlayback?>(null)
+        private set
+    var cloudPlayingClip by mutableStateOf<CloudClip?>(null)
+        private set
+    var cloudPlaybackLoading by mutableStateOf(false)
+        private set
+    var cloudPlaybackError by mutableStateOf<String?>(null)
+
+    private var qrJob: Job? = null
+    private var countdownJob: Job? = null
+    private var cloudJob: Job? = null
+
+    init {
+        if (authenticated) loadDevices()
+    }
+
+    // ------------------------------------------------------------------
+    // 登录
+    // ------------------------------------------------------------------
+
+    fun startQrLogin() {
+        qrJob?.cancel()
+        loginError = null
+        qrImage = null
+        qrExpired = false
+        qrLoading = true
+        qrJob = viewModelScope.launch {
+            try {
+                val dto = api.getQrCode()
+                qrLoading = false
+                val base64 = dto.qrCodeImage?.substringAfter("base64,")
+                if (base64.isNullOrBlank()) {
+                    loginError = dto.msg?.takeIf { it.isNotBlank() } ?: "获取二维码失败"
+                    return@launch
+                }
+                val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+                qrImage = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                val uuid = dto.uuid
+                val encry = dto.encryuuid
+                if (uuid.isNullOrBlank() || encry.isNullOrBlank()) return@launch
+                while (isActive) {
+                    delay(2000)
+                    when (val result = api.pollQrLogin(uuid, encry)) {
+                        is QrPollResult.Success -> {
+                            finishLogin(result.token)
+                            return@launch
+                        }
+                        QrPollResult.Expired -> {
+                            qrExpired = true
+                            loginError = "二维码已失效，请刷新"
+                            return@launch
+                        }
+                        QrPollResult.Waiting -> Unit
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                qrLoading = false
+                loginError = e.message ?: "网络异常，请重试"
+            }
+        }
+    }
+
+    fun sendSmsCode(mobile: String) {
+        if (mobile.length != 11 || !mobile.all { it.isDigit() }) {
+            smsMessage = "请输入正确的手机号"
+            return
+        }
+        viewModelScope.launch {
+            smsMessage = "发送中…"
+            try {
+                val res = api.sendLoginCode(mobile)
+                val ok = (res.result ?: res.code) == 0
+                if (ok) {
+                    smsSent = true
+                    smsMessage = "验证码已发送"
+                    startCountdown()
+                } else {
+                    smsMessage = res.msg?.takeIf { it.isNotBlank() } ?: "发送失败，请稍后重试"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                smsMessage = e.message ?: "发送失败"
+            }
+        }
+    }
+
+    private fun startCountdown() {
+        countdownJob?.cancel()
+        countdownJob = viewModelScope.launch {
+            smsCountdown = 60
+            while (smsCountdown > 0) {
+                delay(1000)
+                smsCountdown--
+            }
+        }
+    }
+
+    fun smsLogin(mobile: String, code: String) {
+        if (mobile.length != 11) {
+            smsMessage = "请输入正确的手机号"
+            return
+        }
+        if (code.length < 4) {
+            smsMessage = "请输入验证码"
+            return
+        }
+        viewModelScope.launch {
+            loginBusy = true
+            loginError = null
+            try {
+                val res = api.smsLoginSubmit(mobile, code)
+                val newToken = res.data?.accessToken ?: res.accessToken
+                if (res.result == 0 && !newToken.isNullOrBlank()) {
+                    finishLogin(newToken)
+                } else {
+                    loginError = res.msg?.takeIf { it.isNotBlank() } ?: "验证码登录失败，请重试"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                loginError = e.message ?: "登录失败"
+            } finally {
+                loginBusy = false
+            }
+        }
+    }
+
+    private suspend fun finishLogin(newToken: String) {
+        loginBusy = true
+        loginError = null
+        try {
+            val name = api.getUserInfo(newToken)
+            if (name.isNullOrBlank()) {
+                loginError = "登录失败，请重试"
+                return
+            }
+            qrJob?.cancel()
+            token = newToken
+            prefs.token = newToken
+            prefs.mobile = name
+            prefs.hadLogin = true
+            authenticated = true
+            loginError = null
+            smsMessage = null
+            loadDevices()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            loginError = e.message ?: "登录失败"
+        } finally {
+            loginBusy = false
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 设备
+    // ------------------------------------------------------------------
+
+    fun loadDevices() {
+        if (token.isBlank()) return
+        devicesLoading = true
+        devicesError = null
+        viewModelScope.launch {
+            try {
+                var list = repository.loadDevices(token)
+                list = repository.refreshStatuses(token, list)
+                devices = list
+                devicesError = null
+                autoFillSlots(list)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                devicesError = e.message ?: "加载失败，刷新一下"
+            } catch (e: Exception) {
+                devicesError = e.message ?: "加载失败，刷新一下"
+            } finally {
+                devicesLoading = false
+            }
+        }
+    }
+
+    private fun autoFillSlots(list: List<Device>) {
+        var current = slots.toMutableList()
+        if (current.none { it.isNotBlank() }) {
+            list.take(4).forEachIndexed { index, device -> current[index] = device.code }
+        } else {
+            // 移除已经不存在的设备
+            val codes = list.map { it.code }.toSet()
+            current = current.map { if (it.isNotBlank() && it !in codes) "" else it }.toMutableList()
+        }
+        val newList = current.take(4)
+        slots = newList
+        prefs.slots = newList
+    }
+
+    fun setSlot(index: Int, deviceCode: String) {
+        val current = slots.toMutableList()
+        if (deviceCode.isNotBlank()) {
+            for (i in current.indices) if (i != index && current[i] == deviceCode) current[i] = ""
+        }
+        current[index] = deviceCode
+        slots = current
+        prefs.slots = current
+    }
+
+    fun removeSlot(index: Int) = setSlot(index, "")
+
+    fun setQuality(value: String) {
+        quality = value
+        prefs.quality = value
+    }
+
+    fun setRealtimeHardware(value: Boolean) {
+        realtimeHardware = value
+        prefs.realtimeHardware = value
+    }
+
+    fun setCloudHardware(value: Boolean) {
+        cloudHardware = value
+        prefs.cloudHardware = value
+    }
+
+    fun setPatrolDevices(codes: List<String>) {
+        val limit = 100
+        patrolDevices = codes.take(limit)
+        prefs.patrolDevices = patrolDevices
+    }
+
+    fun setPatrolInterval(seconds: Int) {
+        val safe = seconds.coerceAtLeast(30)
+        patrolInterval = safe
+        prefs.patrolInterval = safe
+    }
+
+    fun deviceByCode(code: String): Device? = devices.firstOrNull { it.code == code }
+
+    suspend fun resolveStream(device: Device, quality: String): String =
+        repository.resolveStream(token, device, quality)
+
+    fun sendPtz(device: Device, direction: PtzDirection) {
+        viewModelScope.launch {
+            runCatching { repository.sendPtz(token, device, direction) }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 云回看
+    // ------------------------------------------------------------------
+
+    fun setCloudDevice(code: String) {
+        cloudDeviceCode = code
+        prefs.cloudDevice = code
+        loadCloudFiles()
+    }
+
+    fun setCloudDate(date: String) {
+        cloudDate = date
+        prefs.cloudDate = date
+        loadCloudFiles()
+    }
+
+    fun loadCloudFiles() {
+        val device = deviceByCode(cloudDeviceCode) ?: devices.firstOrNull()
+        if (device == null) {
+            cloudClips = emptyList()
+            cloudError = "暂未绑定设备"
+            return
+        }
+        if (cloudDeviceCode != device.code) {
+            cloudDeviceCode = device.code
+            prefs.cloudDevice = device.code
+        }
+        cloudJob?.cancel()
+        cloudLoading = true
+        cloudError = null
+        cloudJob = viewModelScope.launch {
+            try {
+                val clips = api.getCloudFiles(token, device, cloudDate)
+                cloudClips = clips.sortedByDescending { it.startTime }
+                cloudError = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                cloudClips = emptyList()
+                cloudError = e.message ?: "加载失败，刷新一下"
+            } finally {
+                cloudLoading = false
+            }
+        }
+    }
+
+    fun playCloudClip(device: Device, clip: CloudClip) {
+        cloudPlaybackLoading = true
+        cloudPlaybackError = null
+        cloudPlayingClip = clip
+        cloudPlayback = null
+        viewModelScope.launch {
+            try {
+                val playback = api.getCloudPlayback(token, device, clip)
+                cloudPlayback = playback
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                cloudPlaybackError = e.message ?: "获取回看地址失败"
+            } finally {
+                cloudPlaybackLoading = false
+            }
+        }
+    }
+
+    fun clearCloudPlayback() {
+        cloudPlayback = null
+        cloudPlaybackError = null
+        cloudPlaybackLoading = false
+        cloudPlayingClip = null
+    }
+
+    // ------------------------------------------------------------------
+    // 退出
+    // ------------------------------------------------------------------
+
+    fun logout() {
+        qrJob?.cancel()
+        cloudJob?.cancel()
+        countdownJob?.cancel()
+        prefs.clearLogin()
+        token = ""
+        authenticated = false
+        devices = emptyList()
+        devicesError = null
+        devicesLoading = false
+        slots = prefs.slots
+        cloudClips = emptyList()
+        cloudDeviceCode = ""
+        clearCloudPlayback()
+        loginError = null
+        qrImage = null
+        qrExpired = false
+        smsSent = false
+        smsMessage = null
+    }
+
+    fun refreshAll() {
+        loadDevices()
+        if (authenticated) loadCloudFiles()
+    }
+
+    override fun onCleared() {
+        qrJob?.cancel()
+        cloudJob?.cancel()
+        countdownJob?.cancel()
+        super.onCleared()
+    }
+
+    companion object {
+        fun today(): String = SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date())
+
+        fun recentDays(count: Int): List<String> {
+            val calendar = Calendar.getInstance()
+            return (0 until count).map {
+                val value = SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(calendar.time)
+                calendar.add(Calendar.DAY_OF_YEAR, -1)
+                value
+            }
+        }
+
+        fun formatDate(yyyymmdd: String): String {
+            if (yyyymmdd.length != 8) return yyyymmdd
+            return "${yyyymmdd.substring(4, 6)}月${yyyymmdd.substring(6, 8)}日"
+        }
+
+        fun formatTime(raw: String?): String {
+            if (raw.isNullOrBlank()) return "--:--"
+            return runCatching {
+                // 兼容毫秒时间戳、yyyy-MM-dd HH:mm:ss、HH:mm:ss
+                if (raw.all { it.isDigit() } && raw.length >= 10) {
+                    val millis = if (raw.length >= 13) raw.toLong() else raw.toLong() * 1000
+                    SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(millis))
+                } else {
+                    val time = raw.substringAfterLast(" ").substringAfterLast("T")
+                    if (time.length >= 5) time.substring(0, 5) else raw
+                }
+            }.getOrDefault(raw)
+        }
+    }
+}
