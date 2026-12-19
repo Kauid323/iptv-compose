@@ -30,6 +30,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // CI 提供固定签名证书时，debug 也使用同一证书，方便覆盖安装
+            signingConfigs.getByName("release").takeIf { it.storeFile != null }?.let {
+                signingConfig = it
+            }
+        }
         release {
             signingConfig = signingConfigs.getByName("release")
                 .takeIf { it.storeFile != null }

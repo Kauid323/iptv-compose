@@ -19,9 +19,9 @@ GitHub Actions 会自动构建 Debug 与 Release 签名 APK（见 `.github/workf
 - Debug artifact：`kanjia-compose-debug`
 - Release artifact：`kanjia-compose-release`
 
-Release 签名：如果仓库 Secrets 中配置了 `RELEASE_KEYSTORE_BASE64`（keystore 的 base64），
-会使用这把固定证书；否则每次构建生成临时证书（此时新 release 覆盖安装前需先卸载旧版）。
-可选 Secrets：`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_PASSWORD`（默认 `kanjia-2026`）。
+签名：仓库 Secrets 中已配置固定的 `RELEASE_KEYSTORE_BASE64`、
+`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_PASSWORD`，Debug 与 Release 共用这把证书，
+后续版本可直接覆盖安装。如果删除了这些 Secrets，构建会退回临时证书（此时覆盖安装前需先卸载旧版）。
 
 产物：
 - `app/build/outputs/apk/debug/app-debug.apk`

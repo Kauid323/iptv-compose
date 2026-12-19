@@ -38,7 +38,7 @@ jobs:
           mkdir -p signing
           if [ -n "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" ]; then
             echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > signing/release.jks
-            echo "使用 Secret 中保存的固定签名证书"
+            echo "使用 Secret 中保存的固定签名证书（Debug 与 Release 共用）"
           else
             keytool -genkeypair -v \
               -keystore signing/release.jks \
