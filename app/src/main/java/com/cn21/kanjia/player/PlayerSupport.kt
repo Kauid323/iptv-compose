@@ -37,6 +37,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -154,6 +157,28 @@ fun StreamSurface(
     resolveUrl: suspend () -> String,
     modifier: Modifier = Modifier
 ) {
+    // 页面不在前台时释放播放器：切到独立全屏播放页或按 Home 后不再继续出声，
+    // 也避免宫格和全屏页同时播放造成声音重复。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> resumed = true
+                Lifecycle.Event.ON_PAUSE -> resumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    if (!resumed) {
+        Box(modifier = modifier.background(Color.Black))
+        return
+    }
+
     var backend by remember(playKey) { mutableStateOf(LiveBackend.Ijk) }
     when (backend) {
         LiveBackend.Ijk -> IjkStreamSurface(

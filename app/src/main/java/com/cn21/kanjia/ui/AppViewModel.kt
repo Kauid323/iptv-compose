@@ -336,6 +336,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         prefs.quality = value
     }
 
+    /** 从本地设置同步（独立全屏播放页修改清晰度后返回时使用）。 */
+    fun syncSettingsFromPrefs() {
+        quality = prefs.quality
+        realtimeHardware = prefs.realtimeHardware
+        cloudHardware = prefs.cloudHardware
+    }
+
     fun updateRealtimeHardware(value: Boolean) {
         realtimeHardware = value
         prefs.realtimeHardware = value

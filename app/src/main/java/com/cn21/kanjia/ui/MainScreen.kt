@@ -23,17 +23,19 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cn21.kanjia.data.Device
 
 private data class TabSpec(
@@ -52,24 +54,28 @@ private val TABS = listOf(
 @Composable
 fun MainScreen(vm: AppViewModel) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var fullDeviceCode by rememberSaveable { mutableStateOf<String?>(null) }
     var lastBackAt by remember { mutableLongStateOf(0L) }
     val context = LocalContext.current
     val activity = context as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    val fullDevice: Device? = fullDeviceCode?.let { vm.deviceByCode(it) }
     val cloudClip = vm.cloudPlayingClip
     val cloudDevice: Device? = cloudClip?.let {
         vm.deviceByCode(vm.cloudDeviceCode) ?: vm.devices.firstOrNull()
     }
 
-    LaunchedEffect(fullDeviceCode, vm.devices) {
-        if (fullDeviceCode != null && vm.devices.isNotEmpty() && fullDevice == null) {
-            fullDeviceCode = null
+    // 全屏播放页可能修改了清晰度，回到主界面时同步到 ViewModel，宫格会用新设置重连
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.syncSettingsFromPrefs()
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    BackHandler(enabled = fullDevice == null && cloudClip == null) {
+    BackHandler(enabled = cloudClip == null) {
         if (tab != 0) {
             tab = 0
         } else {
@@ -111,20 +117,14 @@ fun MainScreen(vm: AppViewModel) {
                     .padding(innerPadding)
             ) {
                 when (tab) {
-                    0 -> MonitorScreen(vm = vm, onFullscreen = { device -> fullDeviceCode = device.code })
+                    0 -> MonitorScreen(vm = vm, onFullscreen = { device ->
+                        MonitorPlayerActivity.launch(context, device)
+                    })
                     1 -> CloudScreen(vm = vm)
                     2 -> PatrolScreen(vm = vm)
                     else -> SettingsScreen(vm = vm)
                 }
             }
-        }
-
-        if (fullDevice != null) {
-            FullMonitorScreen(
-                vm = vm,
-                device = fullDevice,
-                onExit = { fullDeviceCode = null }
-            )
         }
 
         if (cloudClip != null && cloudDevice != null) {
