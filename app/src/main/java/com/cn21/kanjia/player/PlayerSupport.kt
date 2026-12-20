@@ -2,8 +2,9 @@ package com.cn21.kanjia.player
 
 import android.content.Context
 import android.net.Uri
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -45,20 +46,19 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.cn21.kanjia.KanJiaApplication
 import com.cn21.kanjia.data.Crypto
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.videolan.libvlc.Media
-import org.videolan.libvlc.MediaPlayer
-import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 import javax.crypto.Cipher
 import javax.crypto.CipherInputStream
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import tv.danmaku.ijk.media.player.IMediaPlayer
+import tv.danmaku.ijk.media.player.IjkMediaPlayer
 
 private sealed interface PlayStatus {
     data object Loading : PlayStatus
@@ -138,11 +138,13 @@ private fun playerErrorText(error: PlaybackException): String {
     return if (detail.isNullOrBlank()) base else "$base\n$detail"
 }
 
+private enum class LiveBackend { Ijk, Exo }
+
 /**
  * 实时视频画面。内部负责取流、播放、重连提示。
- * resolveUrl 由调用方提供（从 ViewModel/仓库取地址）。
+ * 默认使用 ijkplayer（与原 TV 客户端一致，能处理缺少 sprop-* 的 H.265 RTSP 码流），
+ * 出错时可手动切换到 Media3。
  */
-@OptIn(UnstableApi::class)
 @Composable
 fun StreamSurface(
     online: Boolean,
@@ -151,18 +153,22 @@ fun StreamSurface(
     resolveUrl: suspend () -> String,
     modifier: Modifier = Modifier
 ) {
-    // Media3 不会从码流中提取 H.265 的 VPS/SPS/PPS；遇到缺少 sprop-* 的 SDP 时
-    // 改用 VLC 解码（VLC 会从码流里读取参数集）。
-    var useVlc by remember(playKey) { mutableStateOf(false) }
-    if (useVlc) {
-        VlcStreamSurface(online, playKey, hardware, resolveUrl, modifier)
-    } else {
-        ExoStreamSurface(
+    var backend by remember(playKey) { mutableStateOf(LiveBackend.Ijk) }
+    when (backend) {
+        LiveBackend.Ijk -> IjkStreamSurface(
             online = online,
             playKey = playKey,
             hardware = hardware,
             resolveUrl = resolveUrl,
-            onUseVlc = { useVlc = true },
+            onUseExo = { backend = LiveBackend.Exo },
+            modifier = modifier
+        )
+        LiveBackend.Exo -> ExoStreamSurface(
+            online = online,
+            playKey = playKey,
+            hardware = hardware,
+            resolveUrl = resolveUrl,
+            onUseIjk = { backend = LiveBackend.Ijk },
             modifier = modifier
         )
     }
@@ -175,7 +181,7 @@ private fun ExoStreamSurface(
     playKey: String,
     hardware: Boolean,
     resolveUrl: suspend () -> String,
-    onUseVlc: () -> Unit,
+    onUseIjk: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -186,7 +192,7 @@ private fun ExoStreamSurface(
     var retriedUdp by remember(playKey) { mutableStateOf(false) }
     var lastUrl by remember(playKey) { mutableStateOf<String?>(null) }
     val currentResolve by rememberUpdatedState(resolveUrl)
-    val currentOnUseVlc by rememberUpdatedState(onUseVlc)
+    val currentOnUseIjk by rememberUpdatedState(onUseIjk)
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -197,15 +203,9 @@ private fun ExoStreamSurface(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // SDP 缺少 sprop-* 时 Media3 永远无法初始化 H.265 解码器，直接交给 VLC。
+                // SDP 缺少 sprop-* 时 Media3 无法初始化 H.265 解码器，提示切回 ijkplayer。
                 if (error.isMissingCodecConfig()) {
-                    status = PlayStatus.Loading
-                    Toast.makeText(
-                        context,
-                        "当前码流缺少 SPS/PPS，已切换到 VLC 引擎重试",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    currentOnUseVlc()
+                    status = PlayStatus.Error("当前码流缺少 SPS/PPS，Media3 无法播放")
                     return
                 }
                 // RTSP 默认强制 TCP（与原客户端一致）；个别摄像机只支持 UDP，失败后自动降级重试一次
@@ -276,9 +276,9 @@ private fun ExoStreamSurface(
                             status = PlayStatus.Loading
                             attempt++
                         }) { Text("重新连接") }
-                        if (isRtspUrl(lastUrl)) {
-                            TextButton(onClick = { currentOnUseVlc() }) {
-                                Text("用 VLC 播放")
+                        if (lastUrl != null) {
+                            TextButton(onClick = { currentOnUseIjk() }) {
+                                Text("用 ijkplayer 播放")
                             }
                         }
                     }
@@ -289,81 +289,142 @@ private fun ExoStreamSurface(
 }
 
 /**
- * VLC 实时播放后端。用于 Media3 无法处理的 SDP（缺少 sprop-vps/sps/pps），
- * VLC 会从码流本身读取参数集。原生库只打包 arm64-v8a 以控制体积。
+ * ijkplayer 实时播放后端（FFmpeg 解复用，原生库来自 GSYVideoPlayer 的 arm64 构建）。
+ * 参数与原 TV 客户端保持一致：强制 RTSP TCP、低延迟缓冲；TCP 失败后自动改用 UDP 重试一次。
  */
 @Composable
-private fun VlcStreamSurface(
+private fun IjkStreamSurface(
     online: Boolean,
     playKey: String,
     hardware: Boolean,
     resolveUrl: suspend () -> String,
+    onUseExo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val libVlc = remember { (context.applicationContext as KanJiaApplication).container.libVlc }
-    val player = remember { MediaPlayer(libVlc) }
-    var status by remember { mutableStateOf<PlayStatus>(PlayStatus.Loading) }
-    var attempt by remember { mutableIntStateOf(0) }
-    var forceTcp by remember { mutableStateOf(true) }
-    var retriedUdp by remember { mutableStateOf(false) }
+    var status by remember(playKey) { mutableStateOf<PlayStatus>(PlayStatus.Loading) }
+    var attempt by remember(playKey) { mutableIntStateOf(0) }
+    var forceTcp by remember(playKey) { mutableStateOf(true) }
+    var retriedUdp by remember(playKey) { mutableStateOf(false) }
+    var lastUrl by remember(playKey) { mutableStateOf<String?>(null) }
+    var surfaceHolder by remember(playKey) { mutableStateOf<SurfaceHolder?>(null) }
+    var player by remember(playKey, hardware) { mutableStateOf<IjkMediaPlayer?>(null) }
     val currentResolve by rememberUpdatedState(resolveUrl)
-    val currentHardware by rememberUpdatedState(hardware)
+    val currentOnUseExo by rememberUpdatedState(onUseExo)
 
-    DisposableEffect(player) {
-        val listener = object : MediaPlayer.EventListener {
-            override fun onEvent(event: MediaPlayer.Event) {
-                when (event.type) {
-                    MediaPlayer.Event.Playing -> status = PlayStatus.Playing
-                    MediaPlayer.Event.EndReached -> status = PlayStatus.Error("播放结束")
-                    MediaPlayer.Event.EncounteredError -> {
-                        // 与 Media3 路径一样：TCP 失败后自动改用 UDP 重试一次
-                        if (forceTcp && !retriedUdp) {
-                            retriedUdp = true
-                            forceTcp = false
-                            status = PlayStatus.Loading
-                            attempt++
-                        } else {
-                            status = PlayStatus.Error("VLC 播放失败（RTSP 连接或解码错误）")
-                        }
-                    }
-                }
-            }
-        }
-        player.setEventListener(listener)
+    DisposableEffect(playKey, hardware) {
         onDispose {
-            runCatching { player.stop() }
-            runCatching { player.detachViews() }
-            runCatching { player.release() }
+            val old = player
+            if (old != null) {
+                runCatching { old.reset() }
+                runCatching { old.release() }
+            }
         }
     }
 
-    LaunchedEffect(playKey, hardware, online, attempt, forceTcp) {
+    LaunchedEffect(playKey, hardware, online, attempt, forceTcp, surfaceHolder) {
+        // 换流/重试前释放旧播放器
+        val old = player
+        if (old != null) {
+            player = null
+            runCatching { old.reset() }
+            runCatching { old.release() }
+        }
         if (!online && attempt == 0) {
             status = PlayStatus.Error("与摄像机断开连接")
+            return@LaunchedEffect
+        }
+        val holder = surfaceHolder
+        if (holder == null) {
+            status = PlayStatus.Loading
             return@LaunchedEffect
         }
         status = PlayStatus.Loading
         runCatching {
             val url = currentResolve()
-            val media = Media(libVlc, Uri.parse(url))
-            media.setHWDecoderEnabled(currentHardware, false)
-            media.addOption(":network-caching=1000")
-            media.addOption(":live-caching=300")
-            if (forceTcp) media.addOption(":rtsp-tcp")
-            player.setMedia(media)
-            media.release()
-            player.play()
+            lastUrl = url
+            IjkMediaPlayer.loadLibrariesOnce(null)
+            IjkMediaPlayer.native_setLogLevel(IjkMediaPlayer.IJK_LOG_WARN)
+            val p = IjkMediaPlayer()
+            player = p
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "rtsp_transport", if (forceTcp) "tcp" else "udp")
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "stimeout", 20_000_000L)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 5L)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-fps", 30L)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "enable-accurate-seek", 1L)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max_cached_duration", 3000L)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "infbuf", 1L)
+            if (hardware) {
+                p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", 1L)
+                p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-all-videos", 1L)
+            } else {
+                p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", 0L)
+            }
+            p.setOnPreparedListener { mp ->
+                if (player === mp) {
+                    mp.start()
+                    status = PlayStatus.Playing
+                }
+            }
+            p.setOnInfoListener { mp, what, _ ->
+                if (player === mp && what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                    status = PlayStatus.Playing
+                }
+                false
+            }
+            p.setOnCompletionListener { mp ->
+                if (player === mp) status = PlayStatus.Error("播放结束")
+            }
+            p.setOnErrorListener { mp, what, extra ->
+                if (player === mp) {
+                    // 与 Media3 一致：RTSP 优先 TCP，失败后改用 UDP 重试一次
+                    if (isRtspUrl(lastUrl) && forceTcp && !retriedUdp) {
+                        retriedUdp = true
+                        forceTcp = false
+                        status = PlayStatus.Loading
+                        attempt++
+                    } else {
+                        status = PlayStatus.Error(
+                            if (hardware) "ijkplayer 播放失败（$what/$extra），可关闭硬件解码后重试"
+                            else "ijkplayer 播放失败（$what/$extra）"
+                        )
+                    }
+                }
+                true
+            }
+            p.setDisplay(holder)
+            p.setDataSource(url)
+            p.prepareAsync()
         }.onFailure { error ->
-            status = PlayStatus.Error("VLC 播放失败：${error.message ?: "获取视频地址失败"}")
+            if (error is CancellationException) throw error
+            val failed = player
+            player = null
+            if (failed != null) {
+                runCatching { failed.reset() }
+                runCatching { failed.release() }
+            }
+            status = PlayStatus.Error("ijkplayer 播放失败：${error.message ?: "获取视频地址失败"}")
         }
     }
 
     Box(modifier = modifier.background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
-                VLCVideoLayout(ctx).also { layout ->
-                    player.attachViews(layout, null, false, false)
+                SurfaceView(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(h: SurfaceHolder) {
+                            surfaceHolder = h
+                        }
+
+                        override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+
+                        override fun surfaceDestroyed(h: SurfaceHolder) {
+                            if (surfaceHolder === h) surfaceHolder = null
+                        }
+                    })
                 }
             },
             modifier = Modifier.fillMaxSize()
@@ -378,7 +439,7 @@ private fun VlcStreamSurface(
                 ) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(12.dp))
-                    Text("VLC 连接中，请稍候", color = Color.White)
+                    Text("连接中，请稍候", color = Color.White)
                 }
             }
             is PlayStatus.Error -> {
@@ -393,10 +454,17 @@ private fun VlcStreamSurface(
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(12.dp))
-                    Button(onClick = {
-                        status = PlayStatus.Loading
-                        attempt++
-                    }) { Text("重新连接") }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = {
+                            status = PlayStatus.Loading
+                            attempt++
+                        }) { Text("重新连接") }
+                        if (lastUrl != null) {
+                            TextButton(onClick = { currentOnUseExo() }) {
+                                Text("用 Media3 播放")
+                            }
+                        }
+                    }
                 }
             }
         }

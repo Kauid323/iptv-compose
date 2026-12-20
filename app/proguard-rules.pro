@@ -32,9 +32,9 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
-# VLC：libvlcjni.so 按固定类名/方法名注册 JNI 回调，整个包必须保留
--keep class org.videolan.** { *; }
+# ijkplayer：libijkplayer.so 按固定类名/方法名通过 JNI 回调 Java，整个播放器包必须保留
+-keep class tv.danmaku.ijk.media.player.** { *; }
 -keepclasseswithmembernames class * {
     native <methods>;
 }
--dontwarn org.videolan.**
+-dontwarn tv.danmaku.ijk.media.player.**

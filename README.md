@@ -8,7 +8,7 @@
 - 扫码登录 / 短信验证码登录（天翼看家新协议，XXTEA + HmacSHA256 签名）
 - 实时监控 2×2 四宫格 + 全部设备列表，支持添加、更换、删除画面
 - 全屏监控：高清/标清切换、PTZ 方向控制
-- 实时播放优先用 Media3；遇到 SDP 缺少 SPS/PPS 的 H.265 码流时自动切换 VLC 解码
+- 实时播放默认用 ijkplayer（RTSP/HEVC），出错时可在画面内切换到 Media3
 - 云回看：设备与日期筛选、录像列表、AES 解密播放
 - 设备轮巡：至少 5 台、最多 100 台，4 宫格定时轮播
 - 设置：实时/云回看硬解软解、隐私政策、服务协议、退出登录
@@ -41,11 +41,12 @@ Release 构建已开启 R8 代码压缩（`isMinifyEnabled = true`）与资源�
 混淆规则见 `app/proguard-rules.pro`，其中包含 kotlinx.serialization 的保留规则；
 Debug 构建不开启，便于调试。若日志中出现找不到 serializer 或播放器相关类被裁剪，请在规则文件里补充 keep 后重新构建。
 
-## VLC 与体积
+## ijkplayer 与体积
 
-Media3 不会从码流中提取 H.265 的 VPS/SPS/PPS；遇到 SDP 不带 `sprop-*` 的摄像机时，
-App 会自动改用 VLC（`libvlc-all:3.6.0`）解码，并保留 TCP → UDP 的自动重试。
-VLC 播放器与原有 Media3/ExoPlayer 并存，只有需要时才初始化 VLC 原生库。
+实时播放默认使用 ijkplayer（`gsyijkjava:1.0.0` + `gsyvideoplayer-arm64:15.0.0`，内嵌 FFmpeg 6.1.7），
+与原 TV 客户端一致，能从 RTSP 码流中读取 SDP 未携带 `sprop-*` 的 H.265 参数集，
+并保留 TCP → UDP 的自动重试。Media3/ExoPlayer 仍然保留，用于云回看和手动备用播放；
+画面播放失败时可在「重新连接」旁点击「用 Media3 播放」切换。
 
 为控制体积：
 
@@ -53,4 +54,4 @@ VLC 播放器与原有 Media3/ExoPlayer 并存，只有需要时才初始化 VLC
 - 原生库采用压缩打包（`useLegacyPackaging = true`），安装时解压；
 - Release 继续开启 R8 与资源精简。
 
-当前 Release APK 约 22.6 MB（完整包含 Media3 + VLC），Debug 约 45.1 MB。
+当前 Release APK 约 9 MB（完整包含 Media3 + ijkplayer），Debug 约 32 MB（以实际构建产物为准）。
