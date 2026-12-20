@@ -13,8 +13,8 @@ android {
         applicationId = "com.cn21.kanjia"
         minSdk = 23
         targetSdk = 36
-        versionCode = 10
-        versionName = "2.1.7"
+        versionCode = 11
+        versionName = "2.1.8"
         ndk {
             // 只保留 arm64-v8a：ijkplayer 的 arm64 原生库合计约 6MB，多一个 ABI 体积会明显增加
             abiFilters += "arm64-v8a"

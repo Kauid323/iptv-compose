@@ -1,8 +1,12 @@
 package com.cn21.kanjia.ui
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +38,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
@@ -47,17 +52,23 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.cn21.kanjia.data.Device
 import com.cn21.kanjia.data.PtzDirection
 import com.cn21.kanjia.player.StreamSurface
@@ -420,9 +431,27 @@ fun FullMonitorScreen(
     onExit: () -> Unit
 ) {
     var showExitConfirm by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // 顶栏与控制区默认显示，点画面可隐藏；横屏也必须能隐藏，不能一直盖在画面上。
+    var controlsVisible by rememberSaveable { mutableStateOf(true) }
 
     BackHandler {
         showExitConfirm = true
+    }
+
+    DisposableEffect(controlsVisible, isLandscape) {
+        val window = activity?.window
+        if (window != null) {
+            val insets = WindowCompat.getInsetsController(window, window.decorView)
+            if (isLandscape || !controlsVisible) {
+                insets.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                insets.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose { }
     }
 
     Box(
@@ -430,61 +459,85 @@ fun FullMonitorScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        StreamSurface(
-            online = device.online,
-            playKey = "full_${device.code}_${vm.quality}",
-            hardware = vm.realtimeHardware,
-            resolveUrl = { vm.resolveStream(device, vm.quality) },
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // 顶部栏
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.5f))
-                .windowInsetsPadding(
-                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
-                )
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { controlsVisible = !controlsVisible }
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    device.name,
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    device.code,
-                    color = Color.White.copy(alpha = 0.7f),
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-            QualitySwitch(quality = vm.quality, onChange = vm::updateQuality)
-            Spacer(Modifier.width(6.dp))
-            IconButton(onClick = { showExitConfirm = true }) {
-                Icon(
-                    Icons.Filled.Close,
-                    contentDescription = "退出",
-                    tint = Color.White
-                )
-            }
+            StreamSurface(
+                online = device.online,
+                playKey = "full_${device.code}_${vm.quality}",
+                hardware = vm.realtimeHardware,
+                resolveUrl = { vm.resolveStream(device, vm.quality) },
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
-        // PTZ 方向键
-        if (device.ptz) {
-            PtzPad(
+        if (controlsVisible) {
+            // 顶部栏
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.5f))
                     .windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                     )
-                    .padding(16.dp),
-                onDirection = { vm.sendPtz(device, it) }
-            )
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        device.name,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        device.code,
+                        color = Color.White.copy(alpha = 0.7f),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                QualitySwitch(quality = vm.quality, onChange = vm::updateQuality)
+                Spacer(Modifier.width(6.dp))
+                IconButton(onClick = {
+                    activity?.requestedOrientation = if (isLandscape) {
+                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    }
+                }) {
+                    Icon(
+                        Icons.Filled.ScreenRotation,
+                        contentDescription = if (isLandscape) "切换到竖屏" else "切换到横屏",
+                        tint = Color.White
+                    )
+                }
+                IconButton(onClick = { showExitConfirm = true }) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "退出",
+                        tint = Color.White
+                    )
+                }
+            }
+
+            // PTZ 方向键
+            if (device.ptz) {
+                PtzPad(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                        )
+                        .padding(16.dp),
+                    onDirection = { vm.sendPtz(device, it) }
+                )
+            }
         }
     }
 
