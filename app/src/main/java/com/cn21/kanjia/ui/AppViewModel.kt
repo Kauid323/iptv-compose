@@ -31,6 +31,9 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+/** 多选云回看批量下载进度。 */
+data class CloudBatchDownload(val done: Int, val total: Int, val currentName: String)
+
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as KanJiaApplication).container
     val prefs = container.prefs
@@ -96,6 +99,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var cloudPlaybackError by mutableStateOf<String?>(null)
     /** 正在下载的云回看 clip id；null 表示当前没有下载任务。 */
     var cloudDownloadingClipId by mutableStateOf<String?>(null)
+        private set
+    /** 多选批量下载进度；null 表示没有批量下载任务。 */
+    var cloudBatchDownload by mutableStateOf<CloudBatchDownload?>(null)
         private set
 
     private var qrJob: Job? = null
@@ -460,7 +466,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (cloudDownloadingClipId != null) return
         cloudDownloadingClipId = clip.id
         val app = getApplication<Application>()
-        viewModelScope.launch {
+        container.downloadScope.launch {
             try {
                 val playback = cloudPlayback?.takeIf { cloudPlayingClip?.id == clip.id }
                     ?: api.getCloudPlayback(token, device, clip)
@@ -474,6 +480,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 Toast.makeText(app, "下载失败：${e.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
             } finally {
                 cloudDownloadingClipId = null
+            }
+        }
+    }
+
+    /** 按顺序下载多条云回看录像到系统「下载/KanJia」目录，单条失败不影响其余。 */
+    fun downloadCloudClips(device: Device, clips: List<CloudClip>) {
+        if (clips.isEmpty() || cloudBatchDownload != null) return
+        val app = getApplication<Application>()
+        cloudBatchDownload = CloudBatchDownload(0, clips.size, clips.first().name)
+        container.downloadScope.launch {
+            var success = 0
+            var firstError: String? = null
+            try {
+                for ((index, clip) in clips.withIndex()) {
+                    cloudBatchDownload = CloudBatchDownload(index, clips.size, clip.name)
+                    try {
+                        val playback = cloudPlayback?.takeIf { cloudPlayingClip?.id == clip.id }
+                            ?: api.getCloudPlayback(token, device, clip)
+                        withContext(Dispatchers.IO) {
+                            CloudDownloads.save(app, clip, playback)
+                        }
+                        success++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (firstError == null) firstError = e.message ?: "未知错误"
+                    }
+                    cloudBatchDownload = CloudBatchDownload(index + 1, clips.size, clip.name)
+                }
+                val failed = clips.size - success
+                val message = if (failed == 0) {
+                    "已下载 $success 个录像到 下载/KanJia"
+                } else {
+                    "已下载 $success/${clips.size} 个，失败 $failed 个：${firstError ?: "未知错误"}"
+                }
+                Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+            } finally {
+                cloudBatchDownload = null
             }
         }
     }

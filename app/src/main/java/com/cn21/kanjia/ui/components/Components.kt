@@ -1,9 +1,11 @@
 package com.cn21.kanjia.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -126,6 +128,7 @@ fun KanJiaDialog(
 /**
  * 手机端可点击卡片：点击有水波纹，不再依赖焦点高亮。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun KanJiaCard(
     onClick: () -> Unit,
@@ -133,6 +136,7 @@ fun KanJiaCard(
     shape: Shape = MaterialTheme.shapes.medium,
     color: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     contentPadding: PaddingValues = PaddingValues(16.dp),
+    onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
@@ -143,7 +147,7 @@ fun KanJiaCard(
                 BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 shape
             )
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(contentPadding),
         content = content
     )

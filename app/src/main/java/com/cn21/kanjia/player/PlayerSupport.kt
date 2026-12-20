@@ -50,12 +50,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.cn21.kanjia.data.CloudDownloads
-import com.cn21.kanjia.data.Crypto
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withContext
-import java.io.File
 import tv.danmaku.ijk.media.player.IMediaPlayer
 import tv.danmaku.ijk.media.player.IjkMediaPlayer
 
@@ -66,7 +61,7 @@ private sealed interface PlayStatus {
 }
 
 @OptIn(UnstableApi::class)
-private fun buildPlayer(context: Context, hardware: Boolean): ExoPlayer {
+internal fun buildPlayer(context: Context, hardware: Boolean): ExoPlayer {
     val selector = if (hardware) MediaCodecSelector.DEFAULT else MediaCodecSelector.PREFER_SOFTWARE
     val renderers = DefaultRenderersFactory(context)
         .setMediaCodecSelector(selector)
@@ -79,7 +74,7 @@ private fun buildPlayer(context: Context, hardware: Boolean): ExoPlayer {
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun PlayerSurface(player: ExoPlayer, modifier: Modifier = Modifier) {
+internal fun PlayerSurface(player: ExoPlayer, modifier: Modifier = Modifier) {
     AndroidView(
         factory = { ctx ->
             PlayerView(ctx).apply {
@@ -99,14 +94,14 @@ private fun PlayerSurface(player: ExoPlayer, modifier: Modifier = Modifier) {
 }
 
 
-private fun isRtspUrl(url: String?): Boolean {
+internal fun isRtspUrl(url: String?): Boolean {
     val scheme = url?.substringBefore("://")?.lowercase() ?: return false
     return scheme == "rtsp" || scheme == "rtsps"
 }
 
 /** RTSP 必须显式使用 RtspMediaSource（原客户端 ijkplayer 也强制 rtsp_transport=tcp）。 */
 @OptIn(UnstableApi::class)
-private fun applyMediaSource(player: ExoPlayer, uri: Uri, forceTcp: Boolean) {
+internal fun applyMediaSource(player: ExoPlayer, uri: Uri, forceTcp: Boolean) {
     if (isRtspUrl(uri.toString())) {
         player.setMediaSource(
             RtspMediaSource.Factory()
@@ -131,7 +126,7 @@ private fun Throwable.isMissingCodecConfig(): Boolean {
     return false
 }
 
-private fun playerErrorText(error: PlaybackException): String {
+internal fun playerErrorText(error: PlaybackException): String {
     val detail = error.cause?.message?.take(120)
     val base = "播放失败（${error.errorCodeName}）"
     return if (detail.isNullOrBlank()) base else "$base\n$detail"
@@ -498,323 +493,6 @@ private fun IjkStreamSurface(
                                 Text("用 Media3 播放")
                             }
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * 云回看播放。privateKey 解密后得到 key/iv 时先下载并按 PS 包负载解密到缓存再播放，
- * 明文地址（HX 系列直链）则直接播放。privateKey 无法解析时显示错误，不再当作明文播放。
- */
-@OptIn(UnstableApi::class)
-@Composable
-fun CloudVideoPlayer(
-    url: String,
-    privateKey: String?,
-    hardware: Boolean,
-    modifier: Modifier = Modifier
-) {
-    if (privateKey.isNullOrBlank()) {
-        UrlPlayer(Uri.parse(url), hardware, modifier)
-        return
-    }
-    val keyPair = remember(privateKey) { Crypto.parsePrivateKey(privateKey) }
-    if (keyPair == null) {
-        Box(modifier = modifier.background(Color.Black)) {
-            Text(
-                text = "录像密钥解析失败，无法播放",
-                color = Color.White,
-                modifier = Modifier.align(Alignment.Center)
-            )
-        }
-        return
-    }
-    val context = LocalContext.current
-    var file by remember(url, keyPair) { mutableStateOf<File?>(null) }
-    var error by remember(url, keyPair) { mutableStateOf<String?>(null) }
-    var loading by remember(url, keyPair) { mutableStateOf(true) }
-
-    LaunchedEffect(url, keyPair) {
-        loading = true
-        error = null
-        try {
-            file = withContext(Dispatchers.IO) { CloudDownloads.cachedFile(context, url, keyPair) }
-        } catch (e: Exception) {
-            error = e.message ?: "录像解密失败"
-        }
-        loading = false
-    }
-
-    Box(modifier = modifier.background(Color.Black)) {
-        val readyFile = file
-        when {
-            readyFile != null -> UrlPlayer(Uri.fromFile(readyFile), hardware, Modifier.fillMaxSize())
-            loading -> Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(12.dp))
-                Text("正在加载录像", color = Color.White)
-            }
-            else -> Text(
-                text = error ?: "录像加载失败",
-                color = Color.White,
-                modifier = Modifier.align(Alignment.Center)
-            )
-        }
-    }
-}
-
-private enum class CloudBackend { Ijk, Exo }
-
-/**
- * 云回看/本地录像播放。默认用 ijkplayer（FFmpeg）：摄像头回看多为 PS 容器，
- * 可能使用 H.264/H.265 编码，Media3 的 PsExtractor 只认 MPEG-2 视频，
- * 会在解析容器时失败；ijkplayer 与原 TV 客户端一样可以直接解复用与解码。
- * 失败时仍可手动切到 Media3。
- */
-@Composable
-private fun UrlPlayer(uri: Uri, hardware: Boolean, modifier: Modifier = Modifier) {
-    var backend by remember(uri) { mutableStateOf(CloudBackend.Ijk) }
-    when (backend) {
-        CloudBackend.Ijk -> IjkUrlPlayer(
-            uri = uri,
-            hardware = hardware,
-            onUseExo = { backend = CloudBackend.Exo },
-            modifier = modifier
-        )
-        CloudBackend.Exo -> ExoUrlPlayer(
-            uri = uri,
-            hardware = hardware,
-            onUseIjk = { backend = CloudBackend.Ijk },
-            modifier = modifier
-        )
-    }
-}
-
-@OptIn(UnstableApi::class)
-@Composable
-private fun ExoUrlPlayer(
-    uri: Uri,
-    hardware: Boolean,
-    onUseIjk: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val player = remember(uri, hardware) { buildPlayer(context, hardware) }
-    var status by remember(uri) { mutableStateOf<PlayStatus>(PlayStatus.Loading) }
-    var attempt by remember(uri) { mutableIntStateOf(0) }
-    val currentOnUseIjk by rememberUpdatedState(onUseIjk)
-    DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) status = PlayStatus.Playing
-                if (playbackState == Player.STATE_ENDED) status = PlayStatus.Error("播放结束")
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                status = PlayStatus.Error(playerErrorText(error))
-            }
-        }
-        player.addListener(listener)
-        onDispose {
-            player.removeListener(listener)
-            player.release()
-        }
-    }
-    LaunchedEffect(uri, hardware, attempt) {
-        runCatching {
-            player.stop()
-            applyMediaSource(player, uri, forceTcp = true)
-            player.prepare()
-            player.playWhenReady = true
-        }.onFailure { status = PlayStatus.Error(it.message ?: "播放失败") }
-    }
-    Box(modifier = modifier.background(Color.Black)) {
-        PlayerSurface(player, Modifier.fillMaxSize())
-        when (val current = status) {
-            is PlayStatus.Loading -> CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center),
-                color = MaterialTheme.colorScheme.primary
-            )
-            is PlayStatus.Error -> Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(current.message, color = Color.White)
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = {
-                        status = PlayStatus.Loading
-                        attempt++
-                    }) { Text("重新连接") }
-                    TextButton(onClick = { currentOnUseIjk() }) {
-                        Text("用 ijkplayer 播放")
-                    }
-                }
-            }
-            is PlayStatus.Playing -> Unit
-        }
-    }
-}
-
-/**
- * ijkplayer 播放本地/云端录像：FFmpeg 解复用 PS/H.264/H.265，
- * SurfaceView 按视频宽高比缩放。
- */
-@Composable
-private fun IjkUrlPlayer(
-    uri: Uri,
-    hardware: Boolean,
-    onUseExo: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var status by remember(uri) { mutableStateOf<PlayStatus>(PlayStatus.Loading) }
-    var attempt by remember(uri) { mutableIntStateOf(0) }
-    var surfaceHolder by remember(uri) { mutableStateOf<SurfaceHolder?>(null) }
-    var videoAspect by remember(uri) { mutableStateOf<Float?>(null) }
-    var player by remember(uri, hardware) { mutableStateOf<IjkMediaPlayer?>(null) }
-    val currentOnUseExo by rememberUpdatedState(onUseExo)
-
-    DisposableEffect(uri, hardware) {
-        onDispose {
-            val old = player
-            if (old != null) {
-                runCatching { old.reset() }
-                runCatching { old.release() }
-            }
-        }
-    }
-
-    LaunchedEffect(uri, hardware, attempt, surfaceHolder) {
-        val old = player
-        if (old != null) {
-            player = null
-            runCatching { old.reset() }
-            runCatching { old.release() }
-        }
-        val holder = surfaceHolder
-        if (holder == null) {
-            status = PlayStatus.Loading
-            return@LaunchedEffect
-        }
-        status = PlayStatus.Loading
-        runCatching {
-            IjkMediaPlayer.loadLibrariesOnce(null)
-            IjkMediaPlayer.native_setLogLevel(IjkMediaPlayer.IJK_LOG_WARN)
-            val p = IjkMediaPlayer()
-            player = p
-            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 5L)
-            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-fps", 30L)
-            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "enable-accurate-seek", 1L)
-            if (hardware) {
-                p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", 1L)
-                p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-all-videos", 1L)
-            } else {
-                p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", 0L)
-            }
-            p.setOnPreparedListener { mp ->
-                if (player === mp) {
-                    mp.start()
-                    status = PlayStatus.Playing
-                }
-            }
-            p.setOnInfoListener { mp, what, _ ->
-                if (player === mp && what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
-                    status = PlayStatus.Playing
-                }
-                false
-            }
-            p.setOnCompletionListener { mp ->
-                if (player === mp) status = PlayStatus.Error("播放结束")
-            }
-            p.setOnVideoSizeChangedListener { mp, width, height, sarNum, sarDen ->
-                if (player === mp && width > 0 && height > 0) {
-                    val sar = if (sarNum > 0 && sarDen > 0) sarNum.toFloat() / sarDen else 1f
-                    videoAspect = width.toFloat() * sar / height
-                }
-            }
-            p.setOnErrorListener { mp, what, extra ->
-                if (player === mp) {
-                    status = PlayStatus.Error(
-                        if (hardware) "ijkplayer 播放失败（$what/$extra），可在设置中关闭硬解后重试"
-                        else "ijkplayer 播放失败（$what/$extra）"
-                    )
-                }
-                true
-            }
-            p.setDisplay(holder)
-            val source = if (uri.scheme == "file") uri.path ?: uri.toString() else uri.toString()
-            p.setDataSource(source)
-            p.prepareAsync()
-        }.onFailure { error ->
-            if (error is CancellationException) throw error
-            val failed = player
-            player = null
-            if (failed != null) {
-                runCatching { failed.reset() }
-                runCatching { failed.release() }
-            }
-            status = PlayStatus.Error("ijkplayer 播放失败：${error.message ?: "本地文件无法读取"}")
-        }
-    }
-
-    Box(modifier = modifier.background(Color.Black)) {
-        val aspect = videoAspect
-        AndroidView(
-            factory = { ctx ->
-                SurfaceView(ctx).apply {
-                    layoutParams = FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT
-                    )
-                    holder.addCallback(object : SurfaceHolder.Callback {
-                        override fun surfaceCreated(h: SurfaceHolder) {
-                            surfaceHolder = h
-                        }
-
-                        override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-
-                        override fun surfaceDestroyed(h: SurfaceHolder) {
-                            if (surfaceHolder === h) surfaceHolder = null
-                        }
-                    })
-                }
-            },
-            modifier = if (aspect == null) {
-                Modifier.fillMaxSize()
-            } else {
-                Modifier.align(Alignment.Center).aspectRatio(aspect)
-            }
-        )
-        when (val current = status) {
-            is PlayStatus.Playing -> Unit
-            is PlayStatus.Loading -> CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center),
-                color = MaterialTheme.colorScheme.primary
-            )
-            is PlayStatus.Error -> Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = current.message,
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyLarge,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = {
-                        status = PlayStatus.Loading
-                        attempt++
-                    }) { Text("重新连接") }
-                    TextButton(onClick = { currentOnUseExo() }) {
-                        Text("用 Media3 播放")
                     }
                 }
             }

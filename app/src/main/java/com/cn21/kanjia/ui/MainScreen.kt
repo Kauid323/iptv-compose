@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.cn21.kanjia.data.Device
 
 private data class TabSpec(
     val label: String,
@@ -59,11 +58,6 @@ fun MainScreen(vm: AppViewModel) {
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    val cloudClip = vm.cloudPlayingClip
-    val cloudDevice: Device? = cloudClip?.let {
-        vm.deviceByCode(vm.cloudDeviceCode) ?: vm.devices.firstOrNull()
-    }
-
     // 全屏播放页可能修改了清晰度，回到主界面时同步到 ViewModel，宫格会用新设置重连
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -75,7 +69,7 @@ fun MainScreen(vm: AppViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    BackHandler(enabled = cloudClip == null) {
+    BackHandler {
         if (tab != 0) {
             tab = 0
         } else {
@@ -127,13 +121,5 @@ fun MainScreen(vm: AppViewModel) {
             }
         }
 
-        if (cloudClip != null && cloudDevice != null) {
-            CloudPlayerOverlay(
-                vm = vm,
-                device = cloudDevice,
-                clip = cloudClip,
-                onClose = { vm.clearCloudPlayback() }
-            )
-        }
     }
 }
