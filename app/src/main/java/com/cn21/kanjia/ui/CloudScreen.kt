@@ -1,6 +1,12 @@
 package com.cn21.kanjia.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,9 +25,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -37,10 +45,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.cn21.kanjia.data.CloudClip
-import com.cn21.kanjia.data.Crypto
 import com.cn21.kanjia.data.Device
 import com.cn21.kanjia.player.CloudVideoPlayer
 import com.cn21.kanjia.ui.components.ErrorView
@@ -210,6 +219,17 @@ fun CloudPlayerOverlay(
     onClose: () -> Unit
 ) {
     BackHandler { onClose() }
+    val context = LocalContext.current
+    val needLegacyPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            vm.downloadCloudClip(device, clip)
+        } else {
+            Toast.makeText(context, "未授予存储权限，无法保存到下载目录", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -233,12 +253,9 @@ fun CloudPlayerOverlay(
             }
             vm.cloudPlayback != null -> {
                 val playback = vm.cloudPlayback!!
-                val keyPair = remember(playback.url, playback.privateKey) {
-                    Crypto.parsePrivateKey(playback.privateKey)
-                }
                 CloudVideoPlayer(
                     url = playback.url,
-                    keyPair = keyPair,
+                    privateKey = playback.privateKey,
                     hardware = vm.cloudHardware,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -266,6 +283,37 @@ fun CloudPlayerOverlay(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
+            val downloadingThis = vm.cloudDownloadingClipId == clip.id
+            FilledTonalButton(
+                onClick = {
+                    if (needLegacyPermission && ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    } else {
+                        vm.downloadCloudClip(device, clip)
+                    }
+                },
+                enabled = vm.cloudDownloadingClipId == null
+            ) {
+                if (downloadingThis) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        Icons.Filled.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(if (downloadingThis) "下载中" else "下载")
+            }
+            Spacer(Modifier.width(8.dp))
             FilledTonalButton(onClick = onClose) {
                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))

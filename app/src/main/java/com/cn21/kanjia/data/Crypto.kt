@@ -203,30 +203,4 @@ object Crypto {
         }.getOrNull()
     }
 
-    fun aesKeyBytes(raw: String): ByteArray {
-        val s = raw.trim()
-        if (s.length == 16 || s.length == 24 || s.length == 32) {
-            return s.toByteArray(StandardCharsets.UTF_8)
-        }
-        if (s.length % 2 == 0 && s.length in 32..64 && s.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {
-            return fromHex(s)
-        }
-        return MessageDigest.getInstance("MD5").digest(s.toByteArray(StandardCharsets.UTF_8))
-    }
-
-    fun aesIvBytes(raw: String): ByteArray {
-        val s = raw.trim()
-        val bytes = if (s.length == 16) {
-            s.toByteArray(StandardCharsets.UTF_8)
-        } else if (s.length % 2 == 0 && s.length in 32..64 && s.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {
-            fromHex(s)
-        } else {
-            s.toByteArray(StandardCharsets.UTF_8)
-        }
-        return when {
-            bytes.size == 16 -> bytes
-            bytes.size > 16 -> bytes.copyOf(16)
-            else -> bytes.copyOf(16)
-        }
-    }
 }

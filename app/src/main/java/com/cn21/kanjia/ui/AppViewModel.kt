@@ -2,6 +2,7 @@ package com.cn21.kanjia.ui
 
 import android.app.Application
 import android.graphics.BitmapFactory
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -13,15 +14,18 @@ import androidx.lifecycle.viewModelScope
 import com.cn21.kanjia.KanJiaApplication
 import com.cn21.kanjia.data.ApiException
 import com.cn21.kanjia.data.CloudClip
+import com.cn21.kanjia.data.CloudDownloads
 import com.cn21.kanjia.data.CloudPlayback
 import com.cn21.kanjia.data.Device
 import com.cn21.kanjia.data.PtzDirection
 import com.cn21.kanjia.data.QrPollResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -90,6 +94,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var cloudPlaybackLoading by mutableStateOf(false)
         private set
     var cloudPlaybackError by mutableStateOf<String?>(null)
+    /** 正在下载的云回看 clip id；null 表示当前没有下载任务。 */
+    var cloudDownloadingClipId by mutableStateOf<String?>(null)
+        private set
 
     private var qrJob: Job? = null
     private var countdownJob: Job? = null
@@ -448,6 +455,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         cloudPlayingClip = null
     }
 
+    /** 下载当前云回看录像到系统「下载/KanJia」目录；任务在 ViewModel 中执行，关闭播放页也会继续。 */
+    fun downloadCloudClip(device: Device, clip: CloudClip) {
+        if (cloudDownloadingClipId != null) return
+        cloudDownloadingClipId = clip.id
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                val playback = cloudPlayback?.takeIf { cloudPlayingClip?.id == clip.id }
+                    ?: api.getCloudPlayback(token, device, clip)
+                val savedName = withContext(Dispatchers.IO) {
+                    CloudDownloads.save(app, clip, playback)
+                }
+                Toast.makeText(app, "已保存到 下载/KanJia/$savedName", Toast.LENGTH_LONG).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(app, "下载失败：${e.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+            } finally {
+                cloudDownloadingClipId = null
+            }
+        }
+    }
+
     // ------------------------------------------------------------------
     // 退出
     // ------------------------------------------------------------------
@@ -506,10 +536,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         fun formatTime(raw: String?): String {
             if (raw.isNullOrBlank()) return "--:--"
             return runCatching {
-                // 兼容毫秒时间戳、yyyy-MM-dd HH:mm:ss、HH:mm:ss
-                if (raw.all { it.isDigit() } && raw.length >= 10) {
-                    val millis = if (raw.length >= 13) raw.toLong() else raw.toLong() * 1000
-                    SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(millis))
+                // 兼容毫秒时间戳、yyyyMMddHHmmss、yyyy-MM-dd HH:mm:ss、HH:mm:ss
+                if (raw.all { it.isDigit() } && raw.length in 10..19) {
+                    when {
+                        raw.length == 14 -> {
+                            val date = SimpleDateFormat("yyyyMMddHHmmss", Locale.CHINA)
+                                .parse(raw.substring(0, 14))
+                            SimpleDateFormat("HH:mm", Locale.CHINA).format(date!!)
+                        }
+                        raw.length >= 13 -> SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(raw.toLong()))
+                        raw.length >= 10 && raw.length <= 12 -> {
+                            SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(raw.toLong() * 1000))
+                        }
+                        else -> raw
+                    }
                 } else {
                     val time = raw.substringAfterLast(" ").substringAfterLast("T")
                     if (time.length >= 5) time.substring(0, 5) else raw
