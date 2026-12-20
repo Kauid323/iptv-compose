@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -307,6 +308,7 @@ private fun IjkStreamSurface(
     var retriedUdp by remember(playKey) { mutableStateOf(false) }
     var lastUrl by remember(playKey) { mutableStateOf<String?>(null) }
     var surfaceHolder by remember(playKey) { mutableStateOf<SurfaceHolder?>(null) }
+    var videoAspect by remember(playKey) { mutableStateOf<Float?>(null) }
     var player by remember(playKey, hardware) { mutableStateOf<IjkMediaPlayer?>(null) }
     val currentResolve by rememberUpdatedState(resolveUrl)
     val currentOnUseExo by rememberUpdatedState(onUseExo)
@@ -374,6 +376,13 @@ private fun IjkStreamSurface(
             p.setOnCompletionListener { mp ->
                 if (player === mp) status = PlayStatus.Error("播放结束")
             }
+            // ijkplayer 的 SurfaceView 不会自动等比缩放，按视频宽高比给画面留黑边
+            p.setOnVideoSizeChangedListener { mp, width, height, sarNum, sarDen ->
+                if (player === mp && width > 0 && height > 0) {
+                    val sar = if (sarNum > 0 && sarDen > 0) sarNum.toFloat() / sarDen else 1f
+                    videoAspect = width.toFloat() * sar / height
+                }
+            }
             p.setOnErrorListener { mp, what, extra ->
                 if (player === mp) {
                     // 与 Media3 一致：RTSP 优先 TCP，失败后改用 UDP 重试一次
@@ -407,6 +416,7 @@ private fun IjkStreamSurface(
     }
 
     Box(modifier = modifier.background(Color.Black)) {
+        val aspect = videoAspect
         AndroidView(
             factory = { ctx ->
                 SurfaceView(ctx).apply {
@@ -427,7 +437,11 @@ private fun IjkStreamSurface(
                     })
                 }
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = if (aspect == null) {
+                Modifier.fillMaxSize()
+            } else {
+                Modifier.align(Alignment.Center).aspectRatio(aspect)
+            }
         )
         when (val current = status) {
             is PlayStatus.Playing -> Unit

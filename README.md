@@ -54,4 +54,4 @@ Debug 构建不开启，便于调试。若日志中出现找不到 serializer �
 - 原生库采用压缩打包（`useLegacyPackaging = true`），安装时解压；
 - Release 继续开启 R8 与资源精简。
 
-当前 Release APK 约 9 MB（完整包含 Media3 + ijkplayer），Debug 约 32 MB（以实际构建产物为准）。
+当前 Release APK 约 8.9 MB（完整包含 Media3 + ijkplayer），Debug 约 30.4 MB。
