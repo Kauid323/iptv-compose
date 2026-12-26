@@ -62,3 +62,7 @@ Media3/ExoPlayer 仍然保留作手动备用，画面播放失败时可在「重
 - Release 继续开启 R8 与资源精简。
 
 当前 Release APK 约 8.9 MB（完整包含 Media3 + ijkplayer），Debug 约 30.4 MB。
+
+# 声明
+
+此项目（iptv_compose）是个人为了兴趣而开发, 仅用于学习和测试，请于下载后24小时内删除。 所用API皆从官方网站收集, 不提供任何破解内容。
